@@ -11,9 +11,9 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-// shouldNeutralizeCodexIdentity 仅豁免直连 Codex 授权账号的已知 ChatGPT 模型；未知模型与其他通道默认隔离。
-func shouldNeutralizeCodexIdentity(account *Account, upstreamModel string) bool {
-	return account == nil || !account.IsOpenAIOAuthLike() || !isKnownCodexIdentityModel(upstreamModel)
+// shouldNeutralizeCodexIdentity 仅隔离非 GPT 和未知模型，已知 GPT 不因账号类型或接入平台被改写。
+func shouldNeutralizeCodexIdentity(_ *Account, upstreamModel string) bool {
+	return !isKnownCodexIdentityModel(upstreamModel)
 }
 
 // isKnownCodexIdentityModel 复用明确模型目录和已知后缀，不把调度层的宽松别名兜底当作身份证明。
@@ -49,7 +49,7 @@ func isKnownCodexIdentityModel(model string) bool {
 	return false
 }
 
-// normalizeCodexIdentityForUpstream 按实际通道隔离系统身份，只改发送副本，不改用户、助手和工具历史。
+// normalizeCodexIdentityForUpstream 按最终上游模型隔离系统身份，只改发送副本，不改用户、助手和工具历史。
 func normalizeCodexIdentityForUpstream(account *Account, body []byte, upstreamModel string) ([]byte, error) {
 	if !shouldNeutralizeCodexIdentity(account, upstreamModel) {
 		return body, nil

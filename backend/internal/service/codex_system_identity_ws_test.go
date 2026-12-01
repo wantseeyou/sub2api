@@ -74,7 +74,7 @@ func TestNonOpenAICodexIdentityWebSocket(t *testing.T) {
 							currentModel = "gpt-5.3-codex"
 						}
 						want := "You are an AI agent." + neutralRest + "\n\n" + antigravity.CodexIdentityIsolationInstruction
-						if accountType != AccountTypeAPIKey && model == "gpt-6.2-sol" {
+						if model == "gpt-6.2-sol" {
 							want = identity + rest
 						}
 						if turn > 1 {
@@ -82,9 +82,7 @@ func TestNonOpenAICodexIdentityWebSocket(t *testing.T) {
 							if turn == 3 {
 								request["model"] = "openai-alias"
 								currentModel = "gpt-5.5"
-								if accountType != AccountTypeAPIKey {
-									want = identity + rest
-								}
+								want = identity + rest
 							}
 							payload, marshalErr := json.Marshal(request)
 							require.NoError(t, marshalErr)
@@ -108,7 +106,7 @@ func TestNonOpenAICodexIdentityWebSocket(t *testing.T) {
 							require.NoError(t, client.Write(controlCtx, coderws.MessageText, update))
 							sent := requirePassthroughUpstreamWrite(t, upstream, 3*time.Second)
 							want := "You are an AI agent." + neutralRest + "\n\n" + antigravity.CodexIdentityIsolationInstruction
-							if accountType != AccountTypeAPIKey && alias == "openai-alias" {
+							if alias == "openai-alias" {
 								want = identity + rest
 							}
 							require.Equal(t, account.GetMappedModel(alias), gjson.GetBytes(sent, "session.model").String())
@@ -155,6 +153,9 @@ func TestNonOpenAICodexIdentityWebSocketHTTPBridge(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, result)
 				want := "You are an AI agent." + neutralRest + "\n\n" + antigravity.CodexIdentityIsolationInstruction
+				if model == "gpt-6.2-sol" {
+					want = identity + rest
+				}
 				require.Equal(t, want, gjson.GetBytes(upstream.lastBody, "instructions").String())
 				require.Equal(t, identity, gjson.GetBytes(upstream.lastBody, "input").String())
 				require.Equal(t, identity+rest, gjson.GetBytes(payload, "instructions").String())
@@ -222,7 +223,7 @@ func TestNonOpenAICodexIdentityBridgeReplay(t *testing.T) {
 	require.True(t, safe)
 	require.Len(t, upstream.bodies, 3)
 	require.Equal(t, "You are an AI agent."+neutralRest+"\n\n"+antigravity.CodexIdentityIsolationInstruction, gjson.GetBytes(upstream.bodies[0], "input.0.content.0.text").String())
-	require.Equal(t, "You are an AI agent."+neutralRest+"\n\n"+antigravity.CodexIdentityIsolationInstruction, gjson.GetBytes(upstream.bodies[1], "input.0.content.0.text").String())
+	require.Equal(t, identity+rest, gjson.GetBytes(upstream.bodies[1], "input.0.content.0.text").String(), "同一 API Key 切换到 GPT 时必须使用未被中和的原始历史")
 	require.Equal(t, "You are an AI agent."+neutralRest+"\n\n"+antigravity.CodexIdentityIsolationInstruction, gjson.GetBytes(upstream.bodies[2], "input.0.content.0.text").String())
 	require.Equal(t, identity+rest, gjson.GetBytes(retry, "input.0.content.0.text").String())
 	// 将同一换号历史交给真实 HTTP 转发入口，换为直连 Codex 授权账号后必须恢复原文。
@@ -279,4 +280,79 @@ func TestNonOpenAICodexIdentityUnknownBridge(t *testing.T) {
 	}
 	require.Equal(t, "You are an AI agent.\n\n"+neutralDesktopIdentityContext+"\n\n"+antigravity.CodexIdentityIsolationInstruction, gjson.GetBytes(upstream.lastBody, "instructions").String())
 	require.Equal(t, identity+"\n\n"+codexDesktopIdentityContext, gjson.GetBytes(payload, "instructions").String())
+}
+
+// TestCodexIdentityWebSocketInheritedInstructions 验证只切模型时按原始会话指令重算身份，并保留显式覆盖和清空。
+func TestCodexIdentityWebSocketInheritedInstructions(t *testing.T) {
+	const original = "You are Codex, a coding agent.\n\n" + codexDesktopIdentityContext
+	const neutral = "You are an AI agent.\n\n" + neutralDesktopIdentityContext + "\n\n" + antigravity.CodexIdentityIsolationInstruction
+	for _, accountType := range []string{AccountTypeAPIKey, AccountTypeOAuth, AccountTypeSetupToken} {
+		t.Run(accountType, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			upstream := newStagedPassthroughConn()
+			cfg := passthroughLifecycleConfig()
+			cfg.Gateway.OpenAIWS.OAuthEnabled = true
+			account := passthroughLifecycleAccount()
+			account.Type = accountType
+			account.Credentials["access_token"] = "test-codex-token"
+			account.Credentials["model_mapping"] = map[string]any{"team-openai": "gpt-5.5", "team-gemini": "gemini-4-carbon-high", "team-private": "private-model"}
+			account.Extra["openai_apikey_responses_websockets_v2_mode"] = OpenAIWSIngressModePassthrough
+			account.Extra["openai_oauth_responses_websockets_v2_mode"] = OpenAIWSIngressModePassthrough
+			svc := newPassthroughLifecycleService(cfg, upstream)
+			server, serverErr := startPassthroughLifecycleServer(t, ctx, svc, account)
+			defer server.Close()
+			first, err := json.Marshal(map[string]any{"type": "response.create", "model": "team-openai", "input": "hi", "stream": true})
+			require.NoError(t, err)
+			client := dialPassthroughLifecycleClientWithPayload(t, server, string(first))
+			defer func() { _ = client.CloseNow() }()
+			_ = requirePassthroughUpstreamWrite(t, upstream, 3*time.Second)
+			upstream.Send("{\"type\":\"response.completed\",\"response\":{\"id\":\"resp_inherited_first\",\"status\":\"completed\",\"model\":\"gpt-5.5\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}")
+			_, err = readPassthroughLifecycleFrame(t, client, 3*time.Second)
+			require.NoError(t, err)
+			cases := []struct {
+				name  string         // 客户端更新会话或覆盖单轮指令的场景。
+				frame map[string]any // 保留客户端省略指令与显式清空的差异。
+				path  string         // 实际出站指令所在的字段。
+				want  string         // 按最终模型应发送的指令原文或中和文本。
+			}{
+				{"set GPT session", map[string]any{"type": "session.update", "session": map[string]any{"model": "team-openai", "instructions": original}}, "session.instructions", original},
+				{"switch session to Gemini", map[string]any{"type": "session.update", "session": map[string]any{"model": "team-gemini"}}, "session.instructions", neutral},
+				{"restore GPT session", map[string]any{"type": "session.update", "session": map[string]any{"model": "team-openai"}}, "session.instructions", original},
+				{"Gemini response inherits GPT session", map[string]any{"type": "response.create", "model": "team-gemini", "input": "hi", "stream": true}, "instructions", neutral},
+				{"switch session to unknown", map[string]any{"type": "session.update", "session": map[string]any{"model": "team-private"}}, "session.instructions", neutral},
+				{"GPT response inherits unknown session", map[string]any{"type": "response.create", "model": "team-openai", "input": "hi", "stream": true}, "instructions", original},
+				{"clear session instructions", map[string]any{"type": "session.update", "session": map[string]any{"model": "team-gemini", "instructions": ""}}, "session.instructions", ""},
+				{"GPT session retains explicit clear", map[string]any{"type": "session.update", "session": map[string]any{"model": "team-openai"}}, "session.instructions", ""},
+				{"response override wins", map[string]any{"type": "response.create", "model": "team-gemini", "instructions": "Keep this override.", "input": "hi", "stream": true}, "instructions", "Keep this override."},
+			}
+			for index, tc := range cases {
+				payload, marshalErr := json.Marshal(tc.frame)
+				require.NoError(t, marshalErr)
+				originalPayload := string(payload)
+				require.NoError(t, client.Write(ctx, coderws.MessageText, payload))
+				sent := requirePassthroughUpstreamWrite(t, upstream, 3*time.Second)
+				require.True(t, gjson.GetBytes(sent, tc.path).Exists(), tc.name)
+				require.Equal(t, tc.want, gjson.GetBytes(sent, tc.path).String(), tc.name)
+				require.Equal(t, originalPayload, string(payload), tc.name)
+				if tc.frame["type"] == "response.create" {
+					event, eventErr := json.Marshal(map[string]any{"type": "response.completed", "response": map[string]any{"id": fmt.Sprintf("resp_inherited_%d", index), "status": "completed", "model": gjson.GetBytes(sent, "model").String(), "usage": map[string]any{"input_tokens": 1, "output_tokens": 1}}})
+					require.NoError(t, eventErr)
+					upstream.Send(string(event))
+					_, readErr := readPassthroughLifecycleFrame(t, client, 3*time.Second)
+					require.NoError(t, readErr)
+				}
+			}
+			_ = client.CloseNow()
+			cancel()
+			select {
+			case closeErr := <-serverErr:
+				if closeErr != nil && !errors.Is(closeErr, context.Canceled) && !isOpenAIWSClientDisconnectError(closeErr) {
+					t.Fatalf("unexpected WebSocket shutdown: %v", closeErr)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("inherited identity test did not exit")
+			}
+		})
+	}
 }

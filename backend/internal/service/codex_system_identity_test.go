@@ -10,7 +10,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// TestNonOpenAICodexIdentityOwnership 验证各平台的 API Key 通道不因 GPT 名称或未知别名获得 Codex 身份。
+// TestNonOpenAICodexIdentityOwnership 验证已知 GPT 不受接入平台影响，非 GPT 和未知模型仍隔离身份。
 func TestNonOpenAICodexIdentityOwnership(t *testing.T) {
 	cases := []struct {
 		name     string // 模型或账号归属场景。
@@ -18,11 +18,13 @@ func TestNonOpenAICodexIdentityOwnership(t *testing.T) {
 		model    string // 最终目标模型。
 		want     bool   // 是否中和系统身份。
 	}{
-		{"GPT", PlatformOpenAI, "gpt-6.2-sol", true},
-		{"GPT via aggregator", PlatformOpenCodeGo, "openai/gpt-5.5", true},
-		{"GPT despite account label", PlatformGrok, "gpt-5.4", true},
-		{"o series", PlatformOpenAI, "o4-mini", true},
-		{"Codex", PlatformOpenAI, "codex-auto-review", true},
+		{"GPT", PlatformOpenAI, "gpt-6.2-sol", false},
+		{"GPT Astra", PlatformOpenAI, "gpt-6-astra", false},
+		{"GPT Sol", PlatformOpenAI, "gpt-6.1-sol", false},
+		{"GPT via aggregator", PlatformOpenCodeGo, "openai/gpt-5.5", false},
+		{"GPT despite account label", PlatformGrok, "gpt-5.4", false},
+		{"o series", PlatformOpenAI, "o4-mini", false},
+		{"Codex", PlatformOpenAI, "codex-auto-review", false},
 		{"Gemini relay", PlatformOpenAI, "gemini-4-neon-low", true},
 		{"Claude relay", PlatformOpenAI, "anthropic/claude-sonnet-4-6", true},
 		{"Grok relay", PlatformOpenAI, "xai/grok-4.5", true},
@@ -37,6 +39,7 @@ func TestNonOpenAICodexIdentityOwnership(t *testing.T) {
 		{"unknown CommandCode", PlatformCommandCode, "team-private", true},
 		{"unknown future platform", "future-platform", "team-private", true},
 		{"unselected unknown", "", "team-private", true},
+		{"unselected GPT", "", "gpt-6.2-sol", false},
 		{"known unselected model", "", "gemini-4-carbon-high", true},
 		{"empty target", PlatformGemini, "", true},
 	}
@@ -96,9 +99,13 @@ func TestNonOpenAICodexIdentityNormalization(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, string(patched), string(second))
 	for _, model := range []string{"gpt-6.2-sol", "o3", "codex-auto-review", "unknown-private"} {
-		neutral, normalizeErr := normalizeCodexIdentityForUpstream(&Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}, body, model)
+		fromAPIKey, normalizeErr := normalizeCodexIdentityForUpstream(&Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}, body, model)
 		require.NoError(t, normalizeErr)
-		require.Equal(t, want, gjson.GetBytes(neutral, "instructions").String(), model)
+		if model == "unknown-private" {
+			require.Equal(t, want, gjson.GetBytes(fromAPIKey, "instructions").String(), model)
+		} else {
+			require.Equal(t, original, string(fromAPIKey), model)
+		}
 		unchanged, normalizeErr := normalizeCodexIdentityForUpstream(&Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}, body, model)
 		require.NoError(t, normalizeErr)
 		if model == "unknown-private" {
@@ -119,7 +126,7 @@ func TestNonOpenAICodexIdentityNonmatchingBody(t *testing.T) {
 	}
 }
 
-// TestCodexIdentityDirectExemption 验证只有 OpenAI 的 Codex 授权通道豁免，API Key、第三方 OAuth 和跨厂商目标均隔离。
+// TestCodexIdentityDirectExemption 验证已知 GPT 在直连、API Key 和中转中均保留身份，未知与非 GPT 目标仍隔离。
 func TestCodexIdentityDirectExemption(t *testing.T) {
 	cases := []struct {
 		name    string   // 账号与目标场景。
@@ -131,11 +138,11 @@ func TestCodexIdentityDirectExemption(t *testing.T) {
 		{"direct SetupToken", &Account{Platform: PlatformOpenAI, Type: AccountTypeSetupToken}, "gpt-5.5", false},
 		{"direct unknown alias", &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}, "private-codex", true},
 		{"direct empty model", &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}, "", true},
-		{"API Key GPT", &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}, "gpt-6.2-sol", true},
+		{"API Key GPT", &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}, "gpt-6.2-sol", false},
 		{"API Key alias", &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}, "private-model", true},
 		{"API Key empty model", &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}, "", true},
-		{"third party OAuth", &Account{Platform: PlatformGrok, Type: AccountTypeOAuth}, "gpt-5.5", true},
-		{"aggregator GPT", &Account{Platform: PlatformOpenCodeGo, Type: AccountTypeAPIKey}, "openai/gpt-5.5", true},
+		{"third party OAuth", &Account{Platform: PlatformGrok, Type: AccountTypeOAuth}, "gpt-5.5", false},
+		{"aggregator GPT", &Account{Platform: PlatformOpenCodeGo, Type: AccountTypeAPIKey}, "openai/gpt-5.5", false},
 		{"OAuth Gemini target", &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}, "gemini-4-neon-low", true},
 		{"OAuth Qwen target", &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}, "qwen3-coder", true},
 		{"SetupToken Kimi target", &Account{Platform: PlatformOpenAI, Type: AccountTypeSetupToken}, "k3.1-pro", true},

@@ -16,7 +16,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// TestNonOpenAICodexIdentityForward 验证实际转发的直连豁免、其他通道隔离，以及原请求和业务文本保护。
+// TestNonOpenAICodexIdentityForward 验证实际转发仅隔离非 GPT，GPT 经直连或 API Key 均保留身份及业务文本。
 func TestNonOpenAICodexIdentityForward(t *testing.T) {
 	const identity = "You are Codex, an agent based on GPT-5."
 	const rest = "\n\nKeep all workspace rules and tool instructions.\n\n" + codexDesktopIdentityContext
@@ -31,7 +31,7 @@ func TestNonOpenAICodexIdentityForward(t *testing.T) {
 	}{
 		{"direct Codex OAuth", PlatformOpenAI, "gpt-6.2-sol", APIProtocolResponses, AccountTypeOAuth, identity},
 		{"direct Codex SetupToken", PlatformOpenAI, "gpt-5.5", APIProtocolResponses, AccountTypeSetupToken, identity},
-		{"OpenAI API Key", PlatformOpenAI, "gpt-6.2-sol", APIProtocolResponses, AccountTypeAPIKey, "You are an AI agent."},
+		{"OpenAI API Key", PlatformOpenAI, "gpt-6.2-sol", APIProtocolResponses, AccountTypeAPIKey, identity},
 		{"unknown direct alias", PlatformOpenAI, "private-codex", APIProtocolResponses, AccountTypeOAuth, "You are an AI agent."},
 		{"unknown relay alias", PlatformOpenAI, "private-model", APIProtocolResponses, AccountTypeAPIKey, "You are an AI agent."},
 		{"Gemini through OpenAI relay", PlatformOpenAI, "gemini-4-carbon-high", APIProtocolResponses, AccountTypeAPIKey, "You are an AI agent."},
@@ -47,7 +47,7 @@ func TestNonOpenAICodexIdentityForward(t *testing.T) {
 	for _, protocol := range []string{"responses", "chat/completions"} {
 		for _, tc := range cases {
 			t.Run(protocol+"/"+tc.name, func(t *testing.T) {
-				// 请求名故意带 Gemini 前缀，必须以实际通道及映射后的目标决定是否改写。
+				// 请求名故意带 Gemini 前缀，必须以映射后的目标模型决定是否改写，不受账号类型影响。
 				const publicModel = "gemini-public-alias"
 				account := rawChatCompletionsTestAccount()
 				account.Platform = tc.platform
@@ -169,7 +169,10 @@ func TestNonOpenAICodexIdentityCompact(t *testing.T) {
 					_, err = svc.Forward(context.Background(), c, account, request)
 					require.NoError(t, err, recorder.Body.String())
 					require.Equal(t, target, gjson.GetBytes(upstream.lastBody, "model").String())
-					want := "You are an AI agent.\n\n" + antigravity.CodexIdentityIsolationInstruction
+					want := identity
+					if target == "gemini-4-carbon-high" {
+						want = "You are an AI agent.\n\n" + antigravity.CodexIdentityIsolationInstruction
+					}
 					require.Equal(t, want, gjson.GetBytes(upstream.lastBody, "instructions").String())
 					require.Equal(t, identity, gjson.GetBytes(request, "instructions").String())
 				})

@@ -29,9 +29,9 @@
 ## 已覆盖的兼容路径
 
 - Gemini 原生账号支持 HTTP Responses 和 SSE Responses，复用原有认证、推理参数转换、重试和计费处理。
-- OpenAI Responses、Chat Completions 的系统身份仅在“OpenAI OAuth/SetupToken 直连 Codex＋明确识别的 ChatGPT 模型”时豁免。未知别名、空模型和其他厂商模型默认隔离，不能因为账号叫 OpenAI 或模型名包含 GPT/Codex 就放行。API Key、第三方 OAuth 和聚合中转继续隔离。
-- 隔离中和已知的 Codex CLI、Codex/GPT 开头身份句、人格块中的 As Codex 自称，以及正文中的直接模型身份声明，同时将桌面环境标题、运行于客户端的声明和该环境块中的品牌说明改为中性表述。追加的幂等身份规则不再包含客户端品牌；本机默认模型和历史自称不能证明本次实际模型。普通身份问题直接回答，不为推断身份读取配置；用户明确要求检查配置或执行任务时，仍正常使用工具。不强制自称 Grok、Gemini 或某个具体型号。非直连或未知模型不会从这些系统声明中获知“正在 Codex 中运行”。
-- 工具名、URI、模型标识、路径、操作能力、工作规则、引用和代码示例及用户/助手/工具历史保留；不对请求全文做品牌替换。已有 Responses WebSocket 的池化、透传及 HTTP 桥接路径逐轮应用同一身份规则，覆盖透传 session.update；只改当前目标的发送副本，重放和换号历史保留原文，换到 Codex 直连时仍可恢复。Gemini 的 OpenAI 兼容入口和 Antigravity 既有系统处理共用文本规则，原生 Gemini/Anthropic 入口不新增改写。
+- OpenAI Responses、Chat Completions 的系统身份仅按最终上游模型判断：明确识别的 GPT/ChatGPT 模型保留原文，不受账号平台、OAuth/SetupToken/API Key 或中转方式影响。非 GPT、未知别名和空模型继续隔离，不能仅因模型名包含 GPT/Codex 或未知别名被隐式归一化为 GPT 就放行。
+- 隔离中和已知的 Codex CLI、Codex/GPT 开头身份句、人格块中的 As Codex 自称，以及正文中的直接模型身份声明，同时将桌面环境标题、运行于客户端的声明和该环境块中的品牌说明改为中性表述。追加的幂等身份规则不再包含客户端品牌；本机默认模型和历史自称不能证明本次实际模型。普通身份问题直接回答，不为推断身份读取配置；用户明确要求检查配置或执行任务时，仍正常使用工具。不强制自称 Grok、Gemini 或某个具体型号。非 GPT 或未知模型不会从这些系统声明中获知“正在 Codex 中运行”。
+- 工具名、URI、模型标识、路径、操作能力、工作规则、引用和代码示例及用户/助手/工具历史保留；不对请求全文做品牌替换。已有 Responses WebSocket 的池化、透传及 HTTP 桥接路径逐轮应用同一身份规则，覆盖透传 session.update；仅切换模型或单轮覆盖模型但省略 instructions 时，从原始会话指令重新应用身份规则，显式覆盖和清空优先；只改当前目标的发送副本，重放和换号历史保留原文，切换到明确识别的 GPT 模型时仍保留原文。Gemini 的 OpenAI 兼容入口和 Antigravity 既有系统处理共用文本规则，原生 Gemini/Anthropic 入口不新增改写。
 - Responses 的 namespace、custom 和客户端 tool_search 工具经转换后发送，并在响应中还原。工具调用结果需携带对应 call_id，后续请求带完整会话历史。
 - Gemini Responses 保留 auto / none / required 和指定函数的工具选择约束；无效选择在访问上游前返回 400。
 - Gemini 的 OpenAI 兼容入口在声明客户端函数时不同时发送原生 Google 搜索，避免不支持混合工具的上游返回 400。函数、namespace、custom、MCP 及名为 web_search 的客户端函数保留；单独的原生搜索在允许工具时保留；tool_choice: none 时移除原生搜索声明。此策略不改变原生 Gemini 和 Messages 入口。

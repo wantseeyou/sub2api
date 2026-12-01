@@ -1016,6 +1016,8 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			return restoreCodexToolNamesFromContext(c, payload)
 		},
 	}
+	// 仅由单个客户端读取循环保存原始会话指令，跨模型不能复用已中和的发送副本。
+	var originalSessionInstructions gjson.Result
 	policyClientConn := &openAIWSPolicyEnforcingFrameConn{
 		inner: clientFrameConn,
 		// 注意线程安全：filter 仅在 runClientToUpstream 这一条
@@ -1179,8 +1181,24 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			if model == "" {
 				model = capturedSessionModel
 			}
-			// session.update 的指令可能被后续省略 instructions 的请求继承，须按本帧会话模型处理。
+			// 模型切换或单轮覆盖模型时，按客户端原始会话指令重算身份；显式覆盖和清空始终优先。
 			if isResponseCreate || eventType == "session.update" {
+				instructionPath := "instructions"
+				if eventType == "session.update" {
+					instructionPath = "session.instructions"
+					if instructions := gjson.GetBytes(payload, instructionPath); instructions.Exists() {
+						originalSessionInstructions = instructions
+					}
+				}
+				if originalSessionInstructions.Type == gjson.String &&
+					!gjson.GetBytes(payload, instructionPath).Exists() &&
+					(isResponseCreate || gjson.GetBytes(payload, "session.model").Exists()) {
+					inheritedPayload, inheritErr := sjson.SetBytes(payload, instructionPath, originalSessionInstructions.String())
+					if inheritErr != nil {
+						return payload, nil, fmt.Errorf("inherit passthrough session instructions: %w", inheritErr)
+					}
+					payload = inheritedPayload
+				}
 				identityPayload, identityErr := normalizeCodexIdentityForUpstream(account, payload, model)
 				if identityErr != nil {
 					return payload, nil, identityErr
