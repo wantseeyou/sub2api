@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -234,7 +235,7 @@ func TestConvertAntigravityCompatResponsesToAnthropic_VersionlessCodex(t *testin
 				require.NoError(t, err)
 				want := text
 				if text == identity+task {
-					want = "You are an AI agent." + task
+					want = "You are an AI agent." + task + "\n\n" + antigravity.CodexIdentityIsolationInstruction
 				}
 				var system string
 				require.NoError(t, json.Unmarshal(got.System, &system))
@@ -417,7 +418,10 @@ func TestAntigravitySystemIdentityMultipleBlocksForward(test *testing.T) {
 					require.NotEmpty(test, systemTexts)
 					wantTexts := append([]string{}, texts...)
 					for index, text := range wantTexts {
-						if text == stale || text == otherStale {
+						switch text {
+						case stale:
+							wantTexts[index] = "You are an AI agent.\n\n" + antigravity.CodexIdentityIsolationInstruction
+						case otherStale:
 							wantTexts[index] = "You are an AI agent."
 						}
 					}
@@ -467,7 +471,7 @@ func TestInjectAntigravityGeminiSystemIdentity(t *testing.T) {
 			require.NoError(t, err)
 			got, err := injectIdentityPatchToGeminiRequest(body)
 			require.NoError(t, err)
-			require.Equal(t, "You are an AI agent.", gjson.GetBytes(got, "systemInstruction.parts.2.text").String())
+			require.Equal(t, "You are an AI agent.\n\n"+antigravity.CodexIdentityIsolationInstruction, gjson.GetBytes(got, "systemInstruction.parts.2.text").String())
 			require.Equal(t, "preserved", gjson.GetBytes(got, "systemInstruction.parts.2.custom").String())
 			require.Equal(t, mention, gjson.GetBytes(got, "systemInstruction.parts.3.text").String())
 			require.Equal(t, `"You are Codex, based on GPT-6."`, gjson.GetBytes(got, "systemInstruction.parts.4.text").String())

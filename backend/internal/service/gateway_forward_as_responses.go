@@ -37,6 +37,17 @@ func (s *GatewayService) ForwardAsResponses(
 ) (*ForwardResult, error) {
 	startTime := time.Now()
 
+	// 与下方转换使用相同的账号映射范围；原生 Anthropic 入口不经过此兼容处理。
+	identityModel := gjson.GetBytes(body, "model").String()
+	if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
+		identityModel = account.GetMappedModel(identityModel)
+	}
+	identityBody, identityErr := normalizeCodexIdentityForUpstream(account, body, identityModel)
+	if identityErr != nil {
+		return nil, identityErr
+	}
+	body = identityBody
+
 	normalizedBody, normalized, err := normalizeOpenAIResponsesLegacyIngressWithConfig(s.cfg, body)
 	if err != nil {
 		return nil, err

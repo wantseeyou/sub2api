@@ -611,6 +611,9 @@ gateway:
     # Slot cleanup interval (duration)
     # 并发槽位清理周期（时间段）
     slot_cleanup_interval: 30s
+    # 共享 Redis 的多实例设为 true，避免启动时清掉其他在线实例的并发槽位。
+    # 默认 false 保留单实例重启清理；不影响按 TTL 清理过期槽位。
+    skip_startup_cleanup: false
     # 是否允许受控回源到 DB（默认 true，保持现有行为）
     db_fallback_enabled: true
     # 受控回源超时（秒），0 表示不额外收紧超时

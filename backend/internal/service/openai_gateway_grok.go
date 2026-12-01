@@ -586,6 +586,10 @@ func patchGrokResponsesBodyBase(body []byte, upstreamModel string) ([]byte, erro
 			}
 		}
 	}
+	out, err = sanitizeGrokResponsesInclude(out)
+	if err != nil {
+		return nil, err
+	}
 	out, err = sanitizeGrokResponsesUnsupportedFields(out)
 	if err != nil {
 		return nil, err
@@ -615,6 +619,30 @@ func patchGrokResponsesBodyBase(body []byte, upstreamModel string) ([]byte, erro
 		return nil, err
 	}
 	return out, nil
+}
+
+// sanitizeGrokResponsesInclude 只过滤 Grok 拒绝的输出回放选项，保留推理回放和其他 include。
+func sanitizeGrokResponsesInclude(body []byte) ([]byte, error) {
+	include := gjson.GetBytes(body, "include")
+	if !include.IsArray() {
+		return body, nil
+	}
+	items := include.Array()
+	kept := make([]json.RawMessage, 0, len(items))
+	for _, item := range items {
+		if item.Type == gjson.String && item.String() == "output.encrypted_content" {
+			continue
+		}
+		kept = append(kept, json.RawMessage(item.Raw))
+	}
+	if len(kept) == len(items) {
+		return body, nil
+	}
+	// 只剩不兼容选项时省略 include，不删除用于工具续接的 reasoning 回放。
+	if len(kept) == 0 {
+		return sjson.DeleteBytes(body, "include")
+	}
+	return sjson.SetBytes(body, "include", kept)
 }
 
 // xAI's Grok 4.20 family and newer models do not support OpenAI's logprobs

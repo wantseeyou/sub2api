@@ -160,7 +160,9 @@ export default defineConfig(({ mode }) => {
         },
         '/v1': {
           target: backendUrl,
-          changeOrigin: true
+          changeOrigin: true,
+          // 局域网 API 入口同时转发 Responses WebSocket，避免客户端只能使用 HTTP。
+          ws: true
         },
         '/setup': {
           target: backendUrl,

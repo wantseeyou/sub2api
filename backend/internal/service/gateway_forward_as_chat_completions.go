@@ -35,6 +35,17 @@ func (s *GatewayService) ForwardAsChatCompletions(
 ) (*ForwardResult, error) {
 	startTime := time.Now()
 
+	// 与下方转换使用相同的账号映射范围；原生 Anthropic 入口不经过此兼容处理。
+	identityModel := gjson.GetBytes(body, "model").String()
+	if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
+		identityModel = account.GetMappedModel(identityModel)
+	}
+	identityBody, identityErr := normalizeCodexIdentityForUpstream(account, body, identityModel)
+	if identityErr != nil {
+		return nil, identityErr
+	}
+	body = identityBody
+
 	// 1. Parse Chat Completions request
 	var ccReq apicompat.ChatCompletionsRequest
 	if err := json.Unmarshal(body, &ccReq); err != nil {

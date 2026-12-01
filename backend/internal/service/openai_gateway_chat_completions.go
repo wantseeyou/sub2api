@@ -151,6 +151,13 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		return nil, errors.New("codex_cli_only restriction: only codex official clients are allowed")
 	}
 
+	// 同时覆盖原生 CC、Responses 形状和跨协议桥接；未知别名不能经隐式 GPT 兜底取得身份豁免。
+	identityBody, identityErr := normalizeCodexIdentityForUpstream(account, body, resolveOpenAIForwardModel(account, gjson.GetBytes(body, "model").String(), defaultMappedModel))
+	if identityErr != nil {
+		return nil, identityErr
+	}
+	body = identityBody
+
 	if account.Platform == PlatformGrok {
 		if account.IsGrokOAuth() {
 			if eligible, reason := grokChatResponsesBridgeEligibility(body); eligible {

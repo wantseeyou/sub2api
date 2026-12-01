@@ -770,6 +770,12 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	if capturedSessionModel != "" && capturedSessionModel != strings.TrimSpace(gjson.GetBytes(firstClientMessage, "model").String()) {
 		firstClientMessage = s.ReplaceModelInBody(firstClientMessage, capturedSessionModel)
 	}
+	// 透传模式不走普通入口的帧解析，须在渠道和账号映射完成后独立处理中和。
+	identityFirstMessage, identityErr := normalizeCodexIdentityForUpstream(account, firstClientMessage, capturedSessionModel)
+	if identityErr != nil {
+		return identityErr
+	}
+	firstClientMessage = identityFirstMessage
 	firstMessageResponsesLite := isOpenAIResponsesLiteWebSocketPayload(firstClientMessage)
 	if normalized, compatibilityChanged, normalizeErr := normalizeOpenAIResponsesWebSocketCompatibilityBodyWithConfig(s.cfg, firstClientMessage, account, firstMessageResponsesLite); normalizeErr != nil {
 		return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, normalizeErr.Error(), normalizeErr)
@@ -1172,6 +1178,14 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			model := openAIWSPassthroughPolicyModelForFrame(account, payload)
 			if model == "" {
 				model = capturedSessionModel
+			}
+			// session.update 的指令可能被后续省略 instructions 的请求继承，须按本帧会话模型处理。
+			if isResponseCreate || eventType == "session.update" {
+				identityPayload, identityErr := normalizeCodexIdentityForUpstream(account, payload, model)
+				if identityErr != nil {
+					return payload, nil, identityErr
+				}
+				payload = identityPayload
 			}
 			if isResponseCreate && model != "" && model != strings.TrimSpace(gjson.GetBytes(payload, "model").String()) {
 				payload = s.ReplaceModelInBody(payload, model)

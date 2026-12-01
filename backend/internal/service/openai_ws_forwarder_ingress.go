@@ -196,6 +196,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	isCodexCLI := openai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator")) || (s.cfg != nil && s.cfg.Gateway.ForceCodexCLI)
 
 	type openAIWSClientPayload struct {
+		identityModel            string // 本帧显式映射后的模型名，不包含未知别名的隐式 GPT 兜底。
 		payloadRaw               []byte
 		accountIdentitySourceRaw []byte
 		rawForHash               []byte
@@ -430,7 +431,8 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalModelConfiguration)
 			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, err.Error(), err)
 		}
-		upstreamModel := normalizeOpenAIModelForUpstream(account, account.GetMappedModel(requestModel))
+		identityModel := account.GetMappedModel(requestModel)
+		upstreamModel := normalizeOpenAIModelForUpstream(account, identityModel)
 		defaultPayload, _, defaultErr := applyOpenAIReasoningEffortDefault(defaultEffortCtx, account, normalized, upstreamModel, "reasoning.effort", originalModel)
 		if defaultErr != nil {
 			if IsReasoningEffortPolicyDenied(defaultErr) {
@@ -527,6 +529,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			promptCacheKey:           promptCacheKey,
 			previousResponseID:       previousResponseID,
 			originalModel:            originalModel,
+			identityModel:            identityModel,
 			imageBillingModel:        imageBillingModel,
 			imageSizeTier:            imageSizeTier,
 			imageInputSize:           imageInputSize,
@@ -737,12 +740,18 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					return fmt.Errorf("resolve Grok websocket cache identity: %w", err)
 				}
 			}
+			// 重放历史构造完成后，仅将按显式目标隔离的副本交给 HTTP 桥接。
+			bridgeIdentityBody, identityErr := normalizeCodexIdentityForUpstream(account, bridgePayloadRaw, currentBridgePayload.identityModel)
+			if identityErr != nil {
+				return identityErr
+			}
+			bridgePayloadBytes += len(bridgeIdentityBody) - len(bridgePayloadRaw)
 			result, bridgeErr := s.proxyOpenAIWSHTTPBridgeTurn(
 				ctx,
 				c,
 				account,
 				token,
-				bridgePayloadRaw,
+				bridgeIdentityBody,
 				bridgePayloadBytes,
 				currentBridgePayload.originalModel,
 				currentBridgePayload.imageBillingModel,
@@ -1012,7 +1021,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 
 	var rejectedFieldRetryState *openAIResponsesRejectedFieldRetryState
 	turnPrevRecoveryTried := false
-	sendAndRelay := func(turn int, lease *openAIWSConnLease, payload []byte, payloadBytes int, originalModel string, imageBillingModel string, imageSizeTier string, imageInputSize string, requestedReasoningEffort *string, executionScope string) (*OpenAIForwardResult, error) {
+	sendAndRelay := func(turn int, lease *openAIWSConnLease, payload []byte, payloadBytes int, originalModel string, identityModel string, imageBillingModel string, imageSizeTier string, imageInputSize string, requestedReasoningEffort *string, executionScope string) (*OpenAIForwardResult, error) {
 		responseModelObserver := &upstreamResponseModelObserver{}
 		if lease == nil {
 			return nil, errors.New("upstream websocket lease is nil")
@@ -1023,6 +1032,11 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		upstreamPayload, timeErr := s.rewriteCodexEnvironmentTime(ctx, account, payload, turnStart)
 		if timeErr != nil {
 			return nil, timeErr
+		}
+		// 身份处理也只能作用于发送副本；共享重放和换号历史必须保留客户端的原始系统文本。
+		upstreamPayload, identityErr := normalizeCodexIdentityForUpstream(account, upstreamPayload, identityModel)
+		if identityErr != nil {
+			return nil, identityErr
 		}
 		payloadBytes += len(upstreamPayload) - len(payload)
 		wirePayload, incrementalState, removedItems := prepareOpenAIWSIncremental(lease, openAIWSIncrementalOwner(c, account, executionScope), upstreamPayload)
@@ -1372,6 +1386,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	// Admission hooks must see client model candidates before upstream mapping.
 	currentClientPayload := firstPayload.rawForHash
 	currentOriginalModel := firstPayload.originalModel
+	currentIdentityModel := firstPayload.identityModel
 	currentImageBillingModel := firstPayload.imageBillingModel
 	currentImageSizeTier := firstPayload.imageSizeTier
 	currentImageInputSize := firstPayload.imageInputSize
@@ -1973,7 +1988,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		}
 
 		incrementalScope, _ := resolveOpenAIWSExecutionScope(c, currentClientPayload, apiKeyID)
-		result, relayErr := sendAndRelay(turn, sessionLease, currentPayload, currentPayloadBytes, currentOriginalModel, currentImageBillingModel, currentImageSizeTier, currentImageInputSize, currentRequestedReasoningEffort, incrementalScope)
+		result, relayErr := sendAndRelay(turn, sessionLease, currentPayload, currentPayloadBytes, currentOriginalModel, currentIdentityModel, currentImageBillingModel, currentImageSizeTier, currentImageInputSize, currentRequestedReasoningEffort, incrementalScope)
 		if relayErr != nil {
 			lastTurnClean = false
 			if isOpenAIWSSessionPreempted(ctx) {
@@ -2152,6 +2167,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		currentPayload = nextPayload.payloadRaw
 		currentClientPayload = nextPayload.rawForHash
 		currentOriginalModel = nextPayload.originalModel
+		currentIdentityModel = nextPayload.identityModel
 		currentImageBillingModel = nextPayload.imageBillingModel
 		currentImageSizeTier = nextPayload.imageSizeTier
 		currentImageInputSize = nextPayload.imageInputSize

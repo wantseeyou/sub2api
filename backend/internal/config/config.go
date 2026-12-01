@@ -1602,6 +1602,9 @@ type GatewaySchedulingConfig struct {
 	// 过期槽位清理周期（0 表示禁用）
 	SlotCleanupInterval time.Duration `mapstructure:"slot_cleanup_interval"`
 
+	// 共享 Redis 的实例应跳过启动清理，避免删除其他在线进程的并发槽位。
+	SkipStartupCleanup bool `mapstructure:"skip_startup_cleanup"`
+
 	// 受控回源配置
 	DbFallbackEnabled bool `mapstructure:"db_fallback_enabled"`
 	// 受控回源超时（秒），0 表示不额外收紧超时

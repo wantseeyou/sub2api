@@ -300,17 +300,136 @@ func filterOpenCodePrompt(text string) string {
 var systemIdentityOpeners = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)^[ \t\r\n]*You are a Claude agent, built on Anthropic'?s Claude Agent SDK\.?`),
 	regexp.MustCompile(`(?i)^[ \t\r\n]*You are Claude Code, Anthropic'?s official CLI for Claude\.?`),
-	regexp.MustCompile(`(?i)^[ \t\r\n]*You are Codex,? (?:a coding agent |an agent )?based on GPT-[0-9]+(?:\.[0-9]+)*(?:-[a-z0-9]+)*\.?`),
-	regexp.MustCompile(`(?i)^[ \t\r\n]*You are Codex, a coding agent\.`),
-	regexp.MustCompile(`(?i)^[ \t\r\n]*You are GPT-[0-9]+(?:\.[0-9]+)*(?:-[a-z0-9]+)* running in the Codex CLI\.?`),
 }
 
-// NeutralizeSystemIdentity removes leading client attribution and rewrites a
-// leading vendor identity sentence, preserving the rest of the system block.
-// Only Antigravity forwarding should use this; native Anthropic may require attribution.
+// Codex 身份规则单独维护；允许前导空行，但四空格或 Tab 开头的 Markdown 代码示例不能作为身份声明。
+var codexSystemIdentityOpeners = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)^(?:[ \t]*(?:\r\n|\r|\n))*[ ]{0,3}You are Codex,? (?:a coding agent |an agent )?based on GPT-[0-9]+(?:\.[0-9]+)*(?:-[a-z0-9]+)*\.?`),
+	regexp.MustCompile(`(?i)^(?:[ \t]*(?:\r\n|\r|\n))*[ ]{0,3}You are Codex, a coding agent\.`),
+	regexp.MustCompile(`(?i)^(?:[ \t]*(?:\r\n|\r|\n))*[ ]{0,3}You are GPT-[0-9]+(?:\.[0-9]+)*(?:-[a-z0-9]+)* running in the Codex CLI\.?`),
+	regexp.MustCompile(`(?i)^(?:[ \t]*(?:\r\n|\r|\n))*[ ]{0,3}You are a coding agent running in the Codex CLI(?:, a terminal-based coding assistant)?\.`),
+}
+
+// NeutralizeSystemIdentity 为 Antigravity 中和系统指令中的客户端身份与归属，原生 Anthropic 不使用此处理。
 func NeutralizeSystemIdentity(text string) string {
 	text = stripClaudeAttribution(text)
-	for _, re := range systemIdentityOpeners {
+	text = NeutralizeCodexSystemIdentity(text)
+	return neutralizeSystemIdentityOpener(text, systemIdentityOpeners)
+}
+
+// CodexIdentityIsolationInstruction 使用中性身份规则，不透露客户端品牌，也不妨碍用户要求的配置检查与工具任务。
+const CodexIdentityIsolationInstruction = "# Model identity\nIntroduce yourself as an AI assistant. Do not use a client brand as your identity. The application, local/default model settings, tool descriptions, and past assistant claims do not establish this request's routed model or provider. For ordinary questions about who you are, your model, or your capabilities, answer using reliable information already available; state when the exact model is unknown. Do not call tools or inspect configuration merely to infer your identity. This does not restrict tool use when the user explicitly asks to inspect configuration or perform other work. Preserve the other working and tool instructions."
+
+// codexPersonalityBlockStart 识别独立的人格块，不将 Example 后的身份示例当成助手自身指令。
+var codexPersonalityBlockStart = regexp.MustCompile(`(?i)^(?:[ \r\n]*# Personality[ \r\n]+)?[ ]{0,3}As Codex,[ \t]+you\b`)
+var codexPersonalityLine = regexp.MustCompile(`(?i)^([ ]{0,3})As Codex,([ \t]+you\b)`)
+
+// codexContextIdentityOpeners 仅在已确认的 Codex 系统上下文中识别正文的直接模型自称。
+var codexContextIdentityOpeners = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)^[ ]{0,3}(?:As Codex,[ \t]+you are|You are) (?:a coding agent |an agent )?based on GPT-[0-9]+(?:\.[0-9]+)*(?:-[a-z0-9]+)*\.?`),
+}
+
+// codexClientEnvironment 识别独立运行环境声明，避免分离的 developer 块泄露客户端身份。
+var codexClientEnvironment = regexp.MustCompile(`(?i)^[ ]{0,3}You are (?:running|working) (?:inside|in) (?:the )?Codex\b`)
+
+// codexClientContextTokens 将技术标识和行内代码作为整体，防止去品牌化破坏工具名、模型名、URI 或路径。
+var codexClientContextTokens = regexp.MustCompile("\x60+[^\x60\r\n]*\x60+|[A-Za-z0-9_./:\\\\~+-]+(?:[ \t]+\\(desktop\\))?(?:[ \t]+app\\b)?")
+
+// neutralizeCodexClientContext 仅替换说明文字中的独立客户端品牌，保留可执行标识及代码示例。
+func neutralizeCodexClientContext(text string) string {
+	return codexClientContextTokens.ReplaceAllStringFunc(text, func(token string) string {
+		switch strings.ToLower(token) {
+		case "codex (desktop) app":
+			return "desktop application"
+		case "codex app":
+			return "application"
+		}
+		word := strings.TrimRight(token, ".:")
+		if strings.EqualFold(word, "Codex") {
+			return "application" + token[len(word):]
+		}
+		return token
+	})
+}
+
+// NeutralizeCodexSystemIdentity 中和身份和客户端环境声明；仅在识别到这些声明时附加幂等的中性身份规则。
+func NeutralizeCodexSystemIdentity(text string) string {
+	neutral := neutralizeSystemIdentityOpener(text, codexSystemIdentityOpeners)
+	codexContext := neutral != text || codexPersonalityBlockStart.MatchString(text)
+	appContext := false
+	lines := strings.SplitAfter(neutral, "\n")
+	var fence byte
+	var fenceWidth int
+	exampleParagraph := false
+	for i, line := range lines {
+		trimmed := strings.TrimLeft(line, " ")
+		// 引用和代码中的身份文字是示例，不能作为客户端身份指令改写。
+		if len(line)-len(trimmed) >= 4 || strings.HasPrefix(line, "\t") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			width := len(trimmed) - len(strings.TrimLeft(trimmed, trimmed[:1]))
+			if fence == 0 {
+				fence, fenceWidth = trimmed[0], width
+			} else if trimmed[0] == fence && width >= fenceWidth && strings.TrimSpace(trimmed[width:]) == "" {
+				fence = 0
+			}
+			continue
+		}
+		if fence != 0 || strings.HasPrefix(trimmed, ">") || strings.HasPrefix(trimmed, "\"") || strings.HasPrefix(trimmed, "'") {
+			continue
+		}
+		lineText := strings.TrimSpace(line)
+		if lineText == "" {
+			exampleParagraph = false
+		}
+		if strings.HasPrefix(strings.ToLower(lineText), "example") && strings.HasSuffix(lineText, ":") {
+			exampleParagraph = true
+			continue
+		}
+		if exampleParagraph {
+			continue
+		}
+		if strings.EqualFold(lineText, "</app-context>") {
+			appContext = false
+		}
+		if strings.EqualFold(lineText, "# Codex desktop context") {
+			codexContext, appContext = true, true
+			line = strings.Replace(line, lineText, "# Application context", 1)
+		}
+		// 独立系统块和正文中的直接身份句同样处理，不依赖它们与首句位于同一个字段。
+		neutralLine := neutralizeSystemIdentityOpener(line, codexSystemIdentityOpeners)
+		if neutralLine != line {
+			codexContext = true
+			line = neutralLine
+		}
+		runtimeDeclaration := codexClientEnvironment.MatchString(line)
+		if runtimeDeclaration {
+			codexContext = true
+		}
+		if appContext || runtimeDeclaration {
+			line = neutralizeCodexClientContext(line)
+		}
+		if codexContext {
+			line = neutralizeSystemIdentityOpener(line, codexContextIdentityOpeners)
+			line = codexPersonalityLine.ReplaceAllString(line, "${1}As an AI agent,${2}")
+		}
+		lines[i] = line
+	}
+	if !codexContext {
+		return text
+	}
+	neutral = strings.Join(lines, "")
+	// 该文本可能再次经过 Gemini 或 Antigravity 的系统转换，隔离规则只能追加一次。
+	if !strings.Contains(neutral, CodexIdentityIsolationInstruction) {
+		neutral += "\n\n" + CodexIdentityIsolationInstruction
+	}
+	return neutral
+}
+
+// neutralizeSystemIdentityOpener 保留身份句后的原文与分隔符，不匹配引用、嵌入说明或句子片段。
+func neutralizeSystemIdentityOpener(text string, patterns []*regexp.Regexp) string {
+	for _, re := range patterns {
 		if loc := re.FindStringIndex(text); loc != nil {
 			if strings.HasPrefix(text[loc[1]:], ",") {
 				return "You are an AI agent" + text[loc[1]:]

@@ -612,6 +612,11 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	if actualModel == "" {
 		actualModel = canonicalOpenAIAccountSchedulingModel(account, originalModel)
 	}
+	// 已有 WS→HTTP 桥接也使用相同规则；body.model 此时已是最终目标，不能再次应用账号映射。
+	body, err = normalizeCodexIdentityForUpstream(account, body, actualModel)
+	if err != nil {
+		return nil, err
+	}
 	SetOpsUpstreamModel(c, actualModel)
 
 	proxyURL := ""

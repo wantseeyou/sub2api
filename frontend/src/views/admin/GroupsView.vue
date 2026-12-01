@@ -2112,7 +2112,18 @@
             :disabled="true"
             data-tour="group-form-platform"
           />
-          <p class="input-hint">{{ t("admin.groups.platformNotEditable") }}</p>
+          <p class="input-hint">{{
+            t(editForm.platform === "composite" ? "admin.groups.compositeUpgrade.hint" : "admin.groups.platformNotEditable")
+          }}</p>
+          <button
+            v-if="!authStore.isSimpleMode && editForm.platform !== 'composite'"
+            type="button"
+            class="btn btn-secondary mt-2"
+            data-testid="upgrade-group-composite"
+            @click="showCompositeUpgradeConfirm = true"
+          >
+            {{ t("admin.groups.compositeUpgrade.action") }}
+          </button>
         </div>
         <template v-if="!authStore.isSimpleMode">
         <!-- 从分组复制账号（编辑时） -->
@@ -4158,6 +4169,15 @@
       </template>
     </BaseDialog>
 
+    <ConfirmDialog
+      :show="showCompositeUpgradeConfirm"
+      :title="t('admin.groups.compositeUpgrade.action')"
+      :message="t('admin.groups.compositeUpgrade.message')"
+      :confirm-text="t('admin.groups.compositeUpgrade.confirm')"
+      @confirm="enableCompositeGroup"
+      @cancel="showCompositeUpgradeConfirm = false"
+    />
+
     <!-- Group Rate Multipliers Modal -->
     <GroupRateMultipliersModal
       :show="showRateMultipliersModal"
@@ -4534,7 +4554,9 @@ const exclusiveOptions = computed(() => [
 const platformOptions = computed(() =>
   GROUP_PLATFORM_OPTIONS.filter(
     (option) => !authStore.isSimpleMode || option.value !== "composite",
-  ),
+  ).map((option) => option.value === "composite"
+    ? { ...option, label: t("admin.groups.platforms.composite") }
+    : option),
 );
 
 const platformFilterOptions = computed(() => [
@@ -4756,6 +4778,7 @@ const showSortModal = ref(false);
 const submitting = ref(false);
 const sortSubmitting = ref(false);
 const editingGroup = ref<AdminGroup | null>(null);
+const showCompositeUpgradeConfirm = ref(false);
 const deletingGroup = ref<AdminGroup | null>(null);
 const duplicatingGroupIds = reactive(new Set<number>());
 const showRateMultipliersModal = ref(false);
@@ -6119,7 +6142,17 @@ const handleEdit = async (group: AdminGroup) => {
   showEditModal.value = true;
 };
 
+// enableCompositeGroup 将当前编辑草稿升级为通用分组，保存时沿用原分组和 Key。
+const enableCompositeGroup = () => {
+  showCompositeUpgradeConfirm.value = false;
+  editForm.platform = "composite";
+  // 通用入口不能继续受 Claude Code 专属限制，否则其他客户端仍会被拒绝。
+  editForm.claude_code_only = false;
+  editForm.allow_messages_dispatch = true;
+};
+
 const closeEditModal = () => {
+  showCompositeUpgradeConfirm.value = false;
   editModelRoutingRules.value.forEach((rule) => {
     accountSearchRunner.clearKey(getEditRuleSearchKey(rule));
   });
@@ -6732,7 +6765,10 @@ watch(
     }
     resetDisabledBatchImagePricing(editForm);
     if (editingGroup.value) {
-      resetModelAllowlistState(editModelAllowlistState, editForm.platform === editingGroup.value.platform ? editingGroup.value.model_allowlist : undefined);
+      // 升级不会放宽原有模型权限；新增平台模型仍需管理员主动加入白名单。
+      if (newVal !== "composite") {
+        resetModelAllowlistState(editModelAllowlistState, editForm.platform === editingGroup.value.platform ? editingGroup.value.model_allowlist : undefined);
+      }
       loadModelAllowlistCandidates("edit", editingGroup.value.id, newVal);
     }
   },

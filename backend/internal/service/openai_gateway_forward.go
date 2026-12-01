@@ -26,7 +26,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		return nil, err
 	}
 	requestedDefaultModel := gjson.GetBytes(body, "model").String()
-	_, upstreamDefaultModel := resolveOpenAIForwardMappedModels(account, requestedDefaultModel, isOpenAIResponsesCompactPath(c))
+	mappedIdentityModel, upstreamDefaultModel := resolveOpenAIForwardMappedModels(account, requestedDefaultModel, isOpenAIResponsesCompactPath(c))
 	defaultBody, _, defaultErr := applyOpenAIReasoningEffortDefault(ctx, account, body, upstreamDefaultModel, "reasoning.effort")
 	if defaultErr != nil {
 		if IsReasoningEffortPolicyDenied(defaultErr) {
@@ -98,6 +98,25 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		})
 		return nil, errors.New("codex_cli_only restriction: only codex official clients are allowed")
 	}
+
+	// 在客户端身份限制检查之后、协议分流之前中和身份；按本次账号的最终模型判断，避免换号后误用旧归属。
+	// 身份判断保留显式映射结果，不能用未知别名的隐式 GPT 兜底证明模型归属。
+	identityModel := mappedIdentityModel
+	if isOpenAIResponsesCompactPath(c) {
+		// compact 专用映射和全局兜底可能跨模型厂商，必须使用实际发送目标。
+		if compactModel := s.resolveOpenAICompactFallbackModel(account, requestedDefaultModel); compactModel != "" {
+			identityModel = compactModel
+			if _, explicit := account.ResolveCompactMappedModel(requestedDefaultModel); !explicit && s.cfg != nil {
+				// 全局 compact 兜底同样只接受显式账号映射，不能借宽松归一化取得身份豁免。
+				identityModel = resolveOpenAIForwardModel(account, s.cfg.Gateway.OpenAICompactModel, "")
+			}
+		}
+	}
+	identityBody, identityErr := normalizeCodexIdentityForUpstream(account, body, identityModel)
+	if identityErr != nil {
+		return nil, identityErr
+	}
+	body = identityBody
 
 	// 账号和实际代理已经确定；在 HTTP 透传与协议转换分流前统一处理环境时间。
 	timeBody, timeErr := s.rewriteCodexEnvironmentTime(ctx, account, body, startTime)
