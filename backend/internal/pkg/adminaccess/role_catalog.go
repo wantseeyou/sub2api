@@ -22,7 +22,7 @@ var roleDefinitions = []RolePermission{
 	{ID: "audit_logs.execute", Label: "执行操作", Category: "操作审计", Read: false, Sensitive: false, Routes: []string{"POST /api/v1/admin/audit-logs/clear"}},
 	{ID: "compliance.read", Label: "查看", Category: "合规信息", Read: true, Sensitive: false, Routes: []string{"GET /api/v1/admin/compliance"}},
 	{ID: "compliance.execute", Label: "执行操作", Category: "合规信息", Read: false, Sensitive: false, Routes: []string{"POST /api/v1/admin/compliance/accept"}},
-	{ID: "risk_control.read", Label: "查看", Category: "风控管理", Read: true, Sensitive: false, Routes: []string{"GET /api/v1/admin/risk-control/config", "GET /api/v1/admin/risk-control/status"}},
+	{ID: "risk_control.read", Label: "查看", Category: "风控管理", Read: true, Sensitive: false, Routes: []string{"GET /api/v1/admin/risk-control/accounts/search", "GET /api/v1/admin/risk-control/config", "GET /api/v1/admin/risk-control/status"}},
 	{ID: "risk_control.update", Label: "编辑", Category: "风控管理", Read: false, Sensitive: false, Routes: []string{"PUT /api/v1/admin/risk-control/config"}},
 	{ID: "risk_control.execute", Label: "执行操作", Category: "风控管理", Read: false, Sensitive: false, Routes: []string{"POST /api/v1/admin/risk-control/api-keys/test", "POST /api/v1/admin/risk-control/users/:user_id/unban"}},
 	{ID: "risk_control.sensitive.read", Label: "查看敏感内容", Category: "风控管理", Read: false, Sensitive: true, Routes: []string{"GET /api/v1/admin/risk-control/logs"}},

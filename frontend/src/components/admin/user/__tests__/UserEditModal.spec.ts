@@ -21,6 +21,11 @@ vi.mock('@/stores/app', () => ({
   useAppStore: () => ({ showSuccess, showError })
 }))
 
+// 并发额度测试使用管理员身份，角色选择器由独立测试覆盖。
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ isAdmin: true, can: () => true })
+}))
+
 vi.mock('@/composables/useClipboard', () => ({
   useClipboard: () => ({ copyToClipboard: vi.fn() })
 }))
@@ -48,6 +53,7 @@ const mountModal = (concurrency: number) => mount(UserEditModal, {
       Select: true,
       Icon: true,
       UserAttributeForm: true,
+      UserRoleSelect: true,
       TotpStepUpDialog: true
     }
   }

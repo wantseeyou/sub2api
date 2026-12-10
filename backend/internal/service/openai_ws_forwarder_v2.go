@@ -101,11 +101,11 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		payloadBytes = len(payloadJSON)
 		return payloadBytes
 	}
-	if s.openAIWSHTTPBridgeEnabled() && s.openAIWSPayloadTooLarge(resolvePayloadBytes()+1) {
+	if s.openAIWSHTTPBridgeEnabled() && s.openAIWSPayloadTooLarge(account, resolvePayloadBytes()+1) {
 		if previousResponseID != "" {
 			return nil, rejectOpenAIWSOversizedRequest(c)
 		}
-		logOpenAIWSModeInfo("payload_route_http account_id=%d payload_bytes=%d threshold_bytes=%d reason=normalized_payload_too_large", account.ID, resolvePayloadBytes()+1, s.openAIWSHTTPBridgeThresholdBytes())
+		logOpenAIWSModeInfo("payload_route_http account_id=%d payload_bytes=%d threshold_bytes=%d reason=normalized_payload_too_large", account.ID, resolvePayloadBytes()+1, s.openAIWSHTTPBridgeThresholdBytes(account))
 		return nil, errOpenAIWSSizeRequiresHTTP
 	}
 	streamValue := "-"
@@ -564,6 +564,9 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		if clientDisconnected {
 			return
 		}
+		if stripped, ok := stripOpenAISafetyReviewDetailsForClient(message); ok {
+			message = stripped
+		}
 		frame := make([]byte, 0, len(message)+8)
 		frame = append(frame, "data: "...)
 		frame = append(frame, message...)
@@ -855,7 +858,7 @@ readLoop:
 				flushBufferedStreamEvents("error_event")
 				commitHeaders()
 				c.Writer.WriteHeaderNow()
-				writeOpenAICommittedFailure(c, responseID, originalModel, errMsg)
+				writeOpenAICommittedFailure(c, responseID, originalModel, errMsg, message)
 			}
 			if !reqStream {
 				c.JSON(statusCode, gin.H{
@@ -949,7 +952,7 @@ readLoop:
 		}
 
 		commitHeaders()
-		c.Data(http.StatusOK, "application/json", finalResponse)
+		c.Data(http.StatusOK, "application/json", stripOpenAISafetyReviewDetailsFromFailedResponseForClient(finalResponse))
 	} else {
 		flushStreamWriter(true)
 	}

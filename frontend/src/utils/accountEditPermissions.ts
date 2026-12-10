@@ -17,9 +17,10 @@ const deletableCredentialKeys = new Set([
   'pool_mode', 'pool_mode_retry_count', 'pool_mode_retry_status_codes', 'custom_error_codes_enabled',
   'custom_error_codes', 'project_id', 'aws_force_global', 'temp_unschedulable_enabled',
   'temp_unschedulable_rules', 'intercept_warmup_requests', 'antigravity_project_id', 'plan_type',
-  'explicit_cache_upstream', 'explicit_cache_upstream_max_ttl_seconds', 'account_scheduling_threshold'
+  'explicit_cache_upstream', 'explicit_cache_upstream_max_ttl_seconds', 'account_scheduling_threshold', 'monthly_credit_usd'
 ])
 const deletableExtraKeys = new Set([
+  'allowed_models',
   'mixed_scheduling', 'allow_overages', 'window_cost_limit', 'window_cost_sticky_reserve',
   'max_sessions', 'session_idle_timeout_minutes', 'rpm_sticky_buffer', 'base_rpm', 'rpm_strategy',
   'user_msg_queue_mode', 'user_msg_queue_enabled', 'tls_fingerprint_profile_id', 'enable_tls_fingerprint',
@@ -45,8 +46,9 @@ export function accountCredentialPermission(key: string): string {
   return credentialKeys.has(key) ? 'accounts.credentials' : 'accounts.configuration'
 }
 
-// accountExtraPermission 区分 extra 中的网络、探测和高级配置字段。
+// accountExtraPermission 区分 extra 中的模型、网络、探测和高级配置字段。
 export function accountExtraPermission(key: string): string {
+  if (key === 'allowed_models') return 'accounts.models.write'
   if (key === 'custom_base_url' || key === 'custom_base_url_enabled') return 'accounts.network'
   if (key === 'upstream_billing_probe_enabled' || key === 'upstream_billing_rate_sync_enabled') return 'accounts.test'
   return 'accounts.configuration'

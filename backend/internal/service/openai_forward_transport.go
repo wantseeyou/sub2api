@@ -96,8 +96,8 @@ func lockOpenAIForwardAttempt(c *gin.Context, account *Account) {
 	}
 }
 
-// writeOpenAICommittedFailure 在已提交的 SSE 中仅写一次合法失败终态。
-func writeOpenAICommittedFailure(c *gin.Context, responseID, model, message string) {
+// writeOpenAICommittedFailure 在已提交的 SSE 中仅写一次失败终态；可选上游事件仅保留稳定错误字段。
+func writeOpenAICommittedFailure(c *gin.Context, responseID, model, message string, sources ...[]byte) {
 	if c == nil || c.Writer == nil || !c.Writer.Written() || IsResponseCommitted(c) {
 		return
 	}
@@ -105,8 +105,12 @@ func writeOpenAICommittedFailure(c *gin.Context, responseID, model, message stri
 		return
 	}
 	MarkResponseCommitted(c)
+	var source []byte
+	if len(sources) > 0 {
+		source = sources[0]
+	}
 	// 上游可能在最后一条 data 行后直接 EOF，先补事件边界。
-	if _, err := io.WriteString(c.Writer, "\n"+buildOpenAIResponseFailedSSE(responseID, model, 0, nil, message)); err != nil {
+	if _, err := io.WriteString(c.Writer, "\n"+buildOpenAIResponseFailedSSE(responseID, model, 0, source, message)); err != nil {
 		return
 	}
 	c.Writer.Flush()

@@ -91,7 +91,13 @@ func TestNonOpenAICodexIdentityWebSocket(t *testing.T) {
 						sent := requirePassthroughUpstreamWrite(t, upstream, 3*time.Second)
 						require.Equal(t, currentModel, gjson.GetBytes(sent, "model").String())
 						require.Equal(t, want, gjson.GetBytes(sent, "instructions").String())
-						require.Equal(t, identity, gjson.GetBytes(sent, "input").String())
+						input := gjson.GetBytes(sent, "input")
+						if mode == OpenAIWSIngressModeCtxPool && accountType != AccountTypeAPIKey {
+							// 官方 Codex WS 要求列表输入，包装结构变化不能改变用户正文或中和用户身份文本。
+							require.True(t, input.IsArray())
+							input = input.Get("0.content")
+						}
+						require.Equal(t, identity, input.String())
 						event, marshalErr := json.Marshal(map[string]any{"type": "response.completed", "response": map[string]any{"id": fmt.Sprintf("resp_identity_%d", turn), "model": currentModel, "status": "completed", "usage": map[string]any{"input_tokens": 1, "output_tokens": 1}}})
 						require.NoError(t, marshalErr)
 						upstream.Send(string(event))
@@ -149,7 +155,7 @@ func TestNonOpenAICodexIdentityWebSocketHTTPBridge(t *testing.T) {
 				svc := &OpenAIGatewayService{cfg: passthroughLifecycleConfig(), httpUpstream: upstream}
 				c, _ := newAntigravityCompatContext(http.MethodGet, "/v1/responses", nil)
 				// writeClientMessage 消费桥接事件，不模拟额外的网络和凭据依赖。
-				result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "test-token", payload, len(payload), model, "", "", "", "", turn, func([]byte) error { return nil })
+				result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "test-token", payload, len(payload), model, "", "", "", "", turn, nil, func([]byte) error { return nil })
 				require.NoError(t, err)
 				require.NotNil(t, result)
 				want := "You are an AI agent." + neutralRest + "\n\n" + antigravity.CodexIdentityIsolationInstruction

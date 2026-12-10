@@ -432,3 +432,65 @@ func TestGeminiResponsesCachedUsage(t *testing.T) {
 		})
 	}
 }
+
+// TestGeminiResponsesCodeAssistCustomToolContinuation 验证非流式 SSE 聚合后的 custom 工具可缓存续接，并保持租户隔离。
+func TestGeminiResponsesCodeAssistCustomToolContinuation(t *testing.T) {
+	const first = "data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"apply_patch\",\"args\":{\"input\":\"patch text\"}}}]},\"finishReason\":\"STOP\"}]}}\n\n"
+	svc, upstream, account := newGeminiResponsesFixture(http.StatusOK, first)
+	account.Type = AccountTypeOAuth
+	account.Credentials["access_token"] = "fake-token"
+	account.Credentials["project_id"] = "test-project"
+	svc.tokenProvider = &GeminiTokenProvider{}
+	const tools = `[{"type":"custom","name":"apply_patch","format":{"type":"text"}},{"type":"web_search"}]`
+	body := []byte(`{"model":"gemini-4-carbon","input":"edit","tools":` + tools + `}`)
+	c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/responses", body)
+	SetOpenAIHTTPResponseOwner(c, 70, 700)
+	_, err := svc.ForwardAsResponses(context.Background(), c, account, body)
+	require.NoError(t, err)
+	call := gjson.GetBytes(recorder.Body.Bytes(), "output.0")
+	require.Equal(t, "custom_tool_call", call.Get("type").String())
+	require.Equal(t, "patch text", call.Get("input").String())
+	responseID := gjson.GetBytes(recorder.Body.Bytes(), "id").String()
+	require.NotEmpty(t, responseID)
+	followUp, err := json.Marshal(map[string]any{
+		"model": "gemini-4-carbon", "previous_response_id": responseID, "tools": json.RawMessage(tools),
+		"input": []map[string]any{{"type": "custom_tool_call_output", "call_id": call.Get("call_id").String(), "output": "applied"}},
+	})
+	require.NoError(t, err)
+	c, recorder = newAntigravityCompatContext(http.MethodPost, "/v1/responses", followUp)
+	SetOpenAIHTTPResponseOwner(c, 71, 701)
+	_, err = svc.ForwardAsResponses(context.Background(), c, account, followUp)
+	require.Error(t, err)
+	require.Equal(t, "previous_response_not_found", gjson.GetBytes(recorder.Body.Bytes(), "error.code").String())
+	require.Equal(t, 1, upstream.calls)
+	upstream.response.Body = io.NopCloser(strings.NewReader("data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"done\"}]},\"finishReason\":\"STOP\"}]}}\n\n"))
+	c, recorder = newAntigravityCompatContext(http.MethodPost, "/v1/responses", followUp)
+	SetOpenAIHTTPResponseOwner(c, 70, 700)
+	_, err = svc.ForwardAsResponses(context.Background(), c, account, followUp)
+	require.NoError(t, err)
+	sent, err := io.ReadAll(upstream.lastReq.Body)
+	require.NoError(t, err)
+	require.Contains(t, string(sent), `"functionResponse"`)
+	require.Contains(t, string(sent), "apply_patch")
+	require.Contains(t, string(sent), "applied")
+	require.NotContains(t, string(sent), "googleSearch")
+	require.Equal(t, "done", gjson.GetBytes(recorder.Body.Bytes(), "output.0.content.0.text").String())
+}
+
+// TestGeminiResponsesKeepsExplicitOutputLimit 验证 Gemini 原生思考配置不会继承 Anthropic 的预算补偿而放大显式输出上限。
+func TestGeminiResponsesKeepsExplicitOutputLimit(t *testing.T) {
+	for _, model := range []string{"gemini-3.1-pro", "gemini-4-carbon", "gemini-4-hydrogen"} {
+		t.Run(model, func(t *testing.T) {
+			svc, upstream, account := newGeminiResponsesFixture(http.StatusOK, `{"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"STOP"}]}`)
+			body, err := json.Marshal(map[string]any{"model": model, "input": "hi", "max_output_tokens": 512, "reasoning": map[string]any{"effort": "high"}})
+			require.NoError(t, err)
+			c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/responses", body)
+			_, err = svc.ForwardAsResponses(context.Background(), c, account, body)
+			require.NoError(t, err)
+			sent, err := io.ReadAll(upstream.lastReq.Body)
+			require.NoError(t, err)
+			require.Equal(t, int64(512), gjson.GetBytes(sent, "generationConfig.maxOutputTokens").Int())
+			require.Equal(t, "high", gjson.GetBytes(sent, "generationConfig.thinkingConfig.thinkingLevel").String())
+		})
+	}
+}

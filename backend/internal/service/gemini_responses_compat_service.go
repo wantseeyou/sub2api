@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -15,106 +16,238 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-// ForwardAsResponses 为 Gemini 原生账号提供 Responses 入口，并双向还原客户端工具协议。
-func (s *GeminiMessagesCompatService) ForwardAsResponses(ctx context.Context, c *gin.Context, account *Account, body []byte) (*ForwardResult, error) {
-	start := time.Now()
+type geminiOpenAIProtocol int
+
+const (
+	geminiOpenAIProtocolChatCompletions geminiOpenAIProtocol = iota
+	geminiOpenAIProtocolResponses
+)
+
+// geminiOpenAIForwardOptions 保存 Gemini 兼容转发的出口协议、工具还原与续链存储约束。
+type geminiOpenAIForwardOptions struct {
+	protocol           geminiOpenAIProtocol                 // 客户端所需的 OpenAI 协议。
+	responseFormat     json.RawMessage                      // 客户端的结构化输出约束。
+	includeUsage       bool                                 // Chat 流是否额外输出用量分片。
+	clientToolMapping  apicompat.ResponsesClientToolMapping // 客户端工具名与原生函数的双向映射。
+	storeResponseState bool                                 // 是否缓存完成响应供后续 previous_response_id 使用。
+	resolvedInputItems []json.RawMessage                    // 已完成租户校验并拼接的原始客户端历史。
+	eventSink          func(apicompat.ResponsesStreamEvent) // 非空时只聚合事件，不向非流式客户端写入 SSE。
+}
+
+// ForwardAsResponses 转发 Gemini 原生 Responses 请求，并在默认启用 store 时按租户缓存和回放续链历史。
+func (s *GeminiMessagesCompatService) ForwardAsResponses(
+	ctx context.Context,
+	c *gin.Context,
+	account *Account,
+	body []byte,
+) (*ForwardResult, error) {
+	startTime := time.Now()
 	if account == nil || account.Platform != PlatformGemini {
-		return nil, s.writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", "Gemini account required")
+		return nil, s.writeGeminiResponsesError(c, http.StatusBadRequest, "invalid_request_error", "", "", "Gemini account required")
 	}
-	normalized, _, err := normalizeOpenAIResponsesLegacyIngressWithConfig(s.cfg, body)
+
+	normalizedBody, normalized, err := normalizeOpenAIResponsesLegacyIngressWithConfig(s.cfg, body)
 	if err != nil {
-		return nil, s.writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, s.writeGeminiResponsesError(c, http.StatusBadRequest, "invalid_request_error", "", "", err.Error())
 	}
-	// 被动声明 image_gen namespace 不等于实际生图，普通 Codex 请求仍可通过。
-	if IsExplicitImageGenerationIntent(openAIResponsesEndpoint, "", normalized) {
-		return nil, s.writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", "Gemini Responses does not support image generation; use the images endpoint")
+	if normalized {
+		body = normalizedBody
 	}
-	if err := validateGeminiResponsesToolChoice(normalized); err != nil {
-		return nil, s.writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+
+	// 被动声明 image_gen namespace 不代表生图，只有显式选择才拒绝。
+	if IsExplicitImageGenerationIntent(openAIResponsesEndpoint, "", body) {
+		return nil, s.writeGeminiResponsesError(c, http.StatusBadRequest, "invalid_request_error", "", "", "Gemini Responses does not support image generation; use the images endpoint")
 	}
-	adapted, mapping, err := adaptResponsesClientToolsForAnthropic(normalized)
+	if err := validateGeminiResponsesToolChoice(body); err != nil {
+		return nil, s.writeGeminiResponsesError(c, http.StatusBadRequest, "invalid_request_error", "", "tool_choice", err.Error())
+	}
+	resolvedBody, resolvedInputItems, shouldStore, prevID, err := s.resolveGeminiResponsesPreviousHistory(ctx, c, body)
 	if err != nil {
-		return nil, s.writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		if errors.Is(err, ErrGeminiResponsesStateNotFound) {
+			return nil, s.writeGeminiResponsesError(
+				c,
+				http.StatusBadRequest,
+				"invalid_request_error",
+				"previous_response_not_found",
+				"previous_response_id",
+				fmt.Sprintf("Previous response with id %q not found.", prevID),
+			)
+		}
+		if prevID != "" {
+			return nil, s.writeGeminiResponsesError(c, http.StatusServiceUnavailable, "api_error", "server_error", "", "Failed to load previous response state")
+		}
+		return nil, s.writeGeminiResponsesError(c, http.StatusBadRequest, "invalid_request_error", "", "", err.Error())
 	}
-	var request apicompat.ResponsesRequest
-	if err := json.Unmarshal(adapted, &request); err != nil {
-		return nil, s.writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
-	}
-	if strings.TrimSpace(request.Model) == "" {
-		return nil, s.writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", "model is required")
-	}
-	// Gemini 原生接口没有 Responses 的服务端历史存储，不能丢弃续接 ID 后伪装成完整会话。
-	if request.PreviousResponseID != "" {
-		return nil, s.writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", "Gemini requires full input history; previous_response_id is not supported")
-	}
-	anthropic, err := apicompat.ResponsesToAnthropicRequest(&request)
+
+	adaptedBody, clientToolMapping, err := adaptResponsesClientToolsForAnthropic(resolvedBody)
 	if err != nil {
-		return nil, s.writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, s.writeGeminiResponsesError(c, http.StatusBadRequest, "invalid_request_error", "", "", err.Error())
 	}
-	anthropic.Stream = request.Stream
-	claudeBody, err := json.Marshal(anthropic)
+
+	var responsesReq apicompat.ResponsesRequest
+	if err := json.Unmarshal(adaptedBody, &responsesReq); err != nil {
+		return nil, s.writeGeminiResponsesError(c, http.StatusBadRequest, "invalid_request_error", "", "", "Failed to parse request body")
+	}
+	if strings.TrimSpace(responsesReq.Model) == "" {
+		return nil, s.writeGeminiResponsesError(c, http.StatusBadRequest, "invalid_request_error", "", "model", "model is required")
+	}
+
+	originalModel := responsesReq.Model
+	clientStream := responsesReq.Stream
+
+	anthropicReq, err := apicompat.ResponsesToAnthropicRequest(&responsesReq)
 	if err != nil {
-		return nil, fmt.Errorf("encode Gemini Responses request: %w", err)
+		return nil, s.writeGeminiResponsesError(c, http.StatusBadRequest, "invalid_request_error", "", "", err.Error())
 	}
+	// Gemini 自行解释 thinkingLevel/budget，不能继承 Anthropic max_tokens > budget 的兼容补偿。
+	if responsesReq.MaxOutputTokens != nil && *responsesReq.MaxOutputTokens > 0 {
+		anthropicReq.MaxTokens = *responsesReq.MaxOutputTokens
+	}
+	anthropicReq.Stream = clientStream
+
+	claudeBody, err := json.Marshal(anthropicReq)
+	if err != nil {
+		return nil, fmt.Errorf("marshal responses compat request: %w", err)
+	}
+
 	var responseFormat json.RawMessage
-	if request.Text != nil {
+	if responsesReq.Text != nil {
 		// 复用既有格式转换，避免漏掉 JSON schema 的 name、strict 等约束。
-		chat, err := apicompat.ResponsesToChatCompletionsRequest(&request)
+		chat, err := apicompat.ResponsesToChatCompletionsRequest(&responsesReq)
 		if err != nil {
-			return nil, s.writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+			return nil, s.writeGeminiResponsesError(c, http.StatusBadRequest, "invalid_request_error", "", "text.format", err.Error())
 		}
 		responseFormat = chat.ResponseFormat
 	}
-	return s.forwardClaudeBodyAsOpenAI(ctx, c, account, claudeBody, responseFormat, request.Model, request.Stream, false, start, &mapping)
+
+	return s.forwardClaudeBodyAsOpenAI(ctx, c, account, claudeBody, originalModel, clientStream, startTime, geminiOpenAIForwardOptions{
+		protocol:           geminiOpenAIProtocolResponses,
+		responseFormat:     responseFormat,
+		clientToolMapping:  clientToolMapping,
+		storeResponseState: shouldStore,
+		resolvedInputItems: resolvedInputItems,
+	})
 }
 
-// handleGeminiResponsesNonStreamingResponse 聚合原生响应并保留工具调用 ID 和实际计费使用量。
-func (s *GeminiMessagesCompatService) handleGeminiResponsesNonStreamingResponse(c *gin.Context, resp *http.Response, startTime time.Time, model string, isOAuth, upstreamStream bool, mapping apicompat.ResponsesClientToolMapping) (*ClaudeUsage, error) {
-	var response *apicompat.ResponsesResponse
-	var usage *ClaudeUsage
-	if upstreamStream {
-		// Code Assist 对非流式客户端仍返回 SSE；共用工具状态机，但不写客户端中间事件。
-		stream, err := s.handleOpenAIStreamingResponseFromGemini(c, resp, startTime, model, isOAuth, false, &mapping, func(event apicompat.ResponsesStreamEvent) {
-			if event.Type == "response.completed" || event.Type == "response.incomplete" {
-				response = event.Response
-			}
-		})
-		if stream != nil {
-			usage = stream.usage
-		}
-		if err != nil || response == nil {
-			return usage, s.writeChatCompletionsError(c, http.StatusBadGateway, "upstream_error", "Gemini upstream stream ended before a complete response")
-		}
-	} else {
-		raw, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, openAITooLargeError)
-		if err != nil {
-			return nil, err
-		}
-		if isOAuth {
-			if unwrapped, unwrapErr := unwrapGeminiResponse(raw); unwrapErr == nil {
-				raw = unwrapped
-			}
-		}
-		var native map[string]any
-		if err := json.Unmarshal(raw, &native); err != nil {
-			return nil, s.writeChatCompletionsError(c, http.StatusBadGateway, "upstream_error", "Failed to parse upstream response")
-		}
-		response, usage, err = geminiResponseToResponses(native, model, raw, nil)
-		if err != nil {
-			return nil, fmt.Errorf("convert Gemini Responses response: %w", err)
-		}
+// geminiResponseToResponses 转换 Gemini 正文、工具、搜索引用和实际用量。
+func geminiResponseToResponses(
+	geminiResp map[string]any,
+	originalModel string,
+	rawData []byte,
+	usageOverride *ClaudeUsage,
+) (*apicompat.ResponsesResponse, *ClaudeUsage, error) {
+	claudeRespMap, usage := convertGeminiToClaudeMessage(geminiResp, originalModel, rawData, true)
+	if usageOverride != nil && (usageOverride.InputTokens > 0 || usageOverride.OutputTokens > 0 || usageOverride.CacheReadInputTokens > 0) {
+		usage = usageOverride
 	}
-	payload, err := json.Marshal(response)
+	// Claude 普通输入不含缓存，Responses 总输入包含缓存；JSON 与 SSE 必须采用同一口径。
+	if usageMap, ok := claudeRespMap["usage"].(map[string]any); ok {
+		usageMap["input_tokens"] = usage.InputTokens
+		usageMap["output_tokens"] = usage.OutputTokens
+		usageMap["cache_read_input_tokens"] = usage.CacheReadInputTokens
+	}
+
+	claudeBytes, err := json.Marshal(claudeRespMap)
 	if err != nil {
-		return nil, fmt.Errorf("encode Gemini Responses response: %w", err)
+		return nil, nil, err
 	}
-	payload, _, err = apicompat.RestoreResponsesClientToolPayload(payload, mapping)
+	var anthropicResp apicompat.AnthropicResponse
+	if err := json.Unmarshal(claudeBytes, &anthropicResp); err != nil {
+		return nil, nil, err
+	}
+	responsesResp := apicompat.AnthropicToResponsesResponse(&anthropicResp)
+
+	if groundingInfo := extractGeminiGroundingMetadata(geminiResp); groundingInfo != nil {
+		var fullText strings.Builder
+		for _, item := range responsesResp.Output {
+			if item.Type != "message" {
+				continue
+			}
+			for _, part := range item.Content {
+				if part.Type == "output_text" && !strings.HasPrefix(part.Text, "![image](data:") {
+					_, _ = fullText.WriteString(part.Text)
+				}
+			}
+		}
+		if annotations := geminiGroundingToResponsesAnnotations(groundingInfo, fullText.String()); len(annotations) > 0 {
+			attached := false
+			for i := range responsesResp.Output {
+				if responsesResp.Output[i].Type != "message" {
+					continue
+				}
+				for j := range responsesResp.Output[i].Content {
+					part := &responsesResp.Output[i].Content[j]
+					if part.Type == "output_text" && !strings.HasPrefix(part.Text, "![image](data:") {
+						part.Annotations = annotations
+						attached = true
+						break
+					}
+				}
+				if attached {
+					break
+				}
+			}
+		}
+		if wsItems := geminiGroundingToResponsesWebSearchItems(groundingInfo); len(wsItems) > 0 {
+			responsesResp.Output = append(wsItems, responsesResp.Output...)
+		}
+	}
+
+	return responsesResp, usage, nil
+}
+
+// writeGeminiResponsesJSON 还原客户端工具并在交付结果前保存同租户可续接的历史。
+func (s *GeminiMessagesCompatService) writeGeminiResponsesJSON(
+	ctx context.Context,
+	c *gin.Context,
+	responsesResp *apicompat.ResponsesResponse,
+	opts geminiOpenAIForwardOptions,
+) error {
+	respBytes, err := json.Marshal(responsesResp)
 	if err != nil {
-		return nil, fmt.Errorf("restore Gemini Responses client tools: %w", err)
+		return s.writeGeminiResponsesError(c, http.StatusBadGateway, "upstream_error", "upstream_error", "", "Failed to marshal response")
 	}
-	responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
-	c.Data(http.StatusOK, "application/json", payload)
-	return usage, nil
+	restored, changed, restoreErr := apicompat.RestoreResponsesClientToolPayload(respBytes, opts.clientToolMapping)
+	if restoreErr != nil {
+		return fmt.Errorf("restore Gemini Responses client tools: %w", restoreErr)
+	}
+	if changed {
+		respBytes = restored
+		if opts.storeResponseState {
+			var restoredResp apicompat.ResponsesResponse
+			if err := json.Unmarshal(respBytes, &restoredResp); err != nil {
+				return fmt.Errorf("decode restored Gemini Responses response: %w", err)
+			}
+			responsesResp = &restoredResp
+		}
+	}
+
+	if opts.storeResponseState && responsesResp != nil {
+		s.saveGeminiResponsesState(ctx, c, responsesResp.ID, opts.resolvedInputItems, responsesResp.Output)
+	}
+	c.Data(http.StatusOK, "application/json", respBytes)
+	return nil
+}
+
+// writeGeminiResponsesError 输出带字段定位和稳定错误码的 Responses 错误。
+func (s *GeminiMessagesCompatService) writeGeminiResponsesError(c *gin.Context, status int, errType, code, param, message string) error {
+	MarkResponseCommitted(c)
+	errBody := gin.H{
+		"type":    errType,
+		"message": message,
+	}
+	if code != "" {
+		errBody["code"] = code
+	} else if errType != "" {
+		errBody["code"] = errType
+	}
+	if param != "" {
+		errBody["param"] = param
+	}
+	c.JSON(status, gin.H{
+		"error": errBody,
+	})
+	return fmt.Errorf("%s", message)
 }
 
 // validateGeminiResponsesToolChoice 拒绝无法保持语义的工具选择，避免适配器静默放宽约束。
@@ -183,32 +316,25 @@ func applyGeminiResponsesToolChoice(geminiBody, claudeBody []byte) ([]byte, erro
 	return sjson.SetBytes(geminiBody, "toolConfig.functionCallingConfig", config)
 }
 
-// geminiResponseToResponses 将 Gemini 正文、工具调用和计费使用量转换为 Responses。
-func geminiResponseToResponses(
-	geminiResp map[string]any,
-	originalModel string,
-	rawData []byte,
-	usageOverride *ClaudeUsage,
-) (*apicompat.ResponsesResponse, *ClaudeUsage, error) {
-	claudeRespMap, usage := convertGeminiToClaudeMessage(geminiResp, originalModel, rawData, true)
-	if usageOverride != nil && (usageOverride.InputTokens > 0 || usageOverride.OutputTokens > 0 || usageOverride.CacheReadInputTokens > 0) {
-		usage = usageOverride
+// handleGeminiResponsesNonStreamingResponse 用完整工具流状态机聚合 Code Assist SSE，终态确认后再写 JSON 并缓存历史。
+func (s *GeminiMessagesCompatService) handleGeminiResponsesNonStreamingResponse(ctx context.Context, c *gin.Context, resp *http.Response, startTime time.Time, model string, isOAuth bool, opts geminiOpenAIForwardOptions) (*ClaudeUsage, error) {
+	var response *apicompat.ResponsesResponse
+	streamOpts := opts
+	// 聚合过程不提交 SSE、不提前保存未经客户端工具还原的历史；JSON 出口统一还原和持久化。
+	streamOpts.storeResponseState = false
+	streamOpts.eventSink = func(event apicompat.ResponsesStreamEvent) {
+		if event.Type == "response.completed" || event.Type == "response.incomplete" {
+			response = event.Response
+		}
 	}
-	// 两种上游响应共用同一口径：Claude 普通输入不含缓存，Responses 总输入包含缓存。
-	if usageMap, ok := claudeRespMap["usage"].(map[string]any); ok {
-		usageMap["input_tokens"] = usage.InputTokens
-		usageMap["output_tokens"] = usage.OutputTokens
-		usageMap["cache_read_input_tokens"] = usage.CacheReadInputTokens
+	stream, err := s.handleOpenAIStreamingResponseFromGemini(ctx, c, resp, startTime, model, isOAuth, streamOpts)
+	var usage *ClaudeUsage
+	if stream != nil {
+		usage = stream.usage
 	}
-
-	claudeBytes, err := json.Marshal(claudeRespMap)
-	if err != nil {
-		return nil, nil, err
+	if err != nil || response == nil {
+		return usage, s.writeGeminiResponsesError(c, http.StatusBadGateway, "upstream_error", "upstream_error", "", "Gemini upstream stream ended before a complete response")
 	}
-	var anthropicResp apicompat.AnthropicResponse
-	if err := json.Unmarshal(claudeBytes, &anthropicResp); err != nil {
-		return nil, nil, err
-	}
-	responsesResp := apicompat.AnthropicToResponsesResponse(&anthropicResp)
-	return responsesResp, usage, nil
+	responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
+	return usage, s.writeGeminiResponsesJSON(ctx, c, response, opts)
 }

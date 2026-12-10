@@ -276,7 +276,11 @@ func testPassthroughIngressFreezesSubsequentTurnBeforeRequestPolicy(t *testing.T
 	_ = clientConn.CloseNow()
 	cancelControl(context.Canceled)
 	select {
-	case <-serverErr:
+	case err := <-serverErr:
+		// 客户端断开与控制上下文取消并发，只有先完成正常关闭或返回取消错误两种结果。
+		if err != nil {
+			require.ErrorIs(t, err, context.Canceled)
+		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("passthrough ingress did not exit")
 	}

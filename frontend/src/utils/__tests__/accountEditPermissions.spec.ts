@@ -14,3 +14,35 @@ describe('上游分组同步权限', () => {
     )).toEqual(expected)
   })
 })
+
+describe('Ollama 账号角色补丁权限', () => {
+  it.each([
+    { permissions: ['accounts.configuration'], expected: {} },
+    { permissions: ['accounts.models.write'], expected: { extra: { allowed_models: ['qwen3.5:397b'] } } }
+  ])('旧白名单写入只接受模型权限：$permissions', ({ permissions, expected }) => {
+    expect(buildAccountRolePatch(
+      { extra: {} },
+      { extra: { allowed_models: ['qwen3.5:397b'] } },
+      permission => permissions.includes(permission)
+    )).toEqual(expected)
+  })
+
+  it.each([
+    { permissions: ['accounts.configuration'], expected: {} },
+    { permissions: ['accounts.models.write'], expected: { extra: { allowed_models: null } } }
+  ])('旧白名单删除只接受模型权限：$permissions', ({ permissions, expected }) => {
+    expect(buildAccountRolePatch(
+      { extra: { allowed_models: ['qwen3.5:397b'] } },
+      { extra: {} },
+      permission => permissions.includes(permission)
+    )).toEqual(expected)
+  })
+
+  it('配置角色切回旧模式时显式删除月度额度', () => {
+    expect(buildAccountRolePatch(
+      { credentials: { account_mode: 'ollama_credits', monthly_credit_usd: 60 } },
+      { credentials: { account_mode: 'ollama_legacy' } },
+      permission => permission === 'accounts.configuration'
+    )).toEqual({ credentials: { account_mode: 'ollama_legacy', monthly_credit_usd: null } })
+  })
+})

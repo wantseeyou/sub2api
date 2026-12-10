@@ -295,7 +295,7 @@ func roleAccountCredentialsAllowed(role *adminaccess.RoleAccess, raw json.RawMes
 	return true
 }
 
-// roleAccountExtraAllowed 按扩展字段语义区分网络、主动探测与常规配置权限。
+// roleAccountExtraAllowed 按扩展字段语义区分模型准入、网络、主动探测与常规配置权限。
 func roleAccountExtraAllowed(role *adminaccess.RoleAccess, raw json.RawMessage) bool {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil || fields == nil {
@@ -304,6 +304,9 @@ func roleAccountExtraAllowed(role *adminaccess.RoleAccess, raw json.RawMessage) 
 	for field := range fields {
 		permission := "accounts.configuration"
 		switch field {
+		case "allowed_models":
+			// Ollama Cloud 的扩展白名单直接控制模型准入，不能由普通配置权限放宽。
+			permission = "accounts.models.write"
 		case "custom_base_url_enabled", "custom_base_url":
 			permission = "accounts.network"
 		case "upstream_billing_probe_enabled", "upstream_billing_rate_sync_enabled":
