@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   shell:
-    runs-on: macos-15
+    # ARM64 托管池持续排队时仍能执行相同的 macOS 部署脚本检查。
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v6
       - name: Check deployment scripts
