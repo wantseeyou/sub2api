@@ -173,3 +173,20 @@ const codexDesktopIdentityContext = "<app-context>\n# Codex desktop context\nYou
 
 // neutralDesktopIdentityContext 保留可执行标识，只中性化客户端运行环境和操作说明。
 const neutralDesktopIdentityContext = "<app-context>\n# Application context\nYou are running inside the desktop application.\nUse application tools for authorized work.\nKeep mcp__codex_app__read_thread, codex://threads/example, /tmp/Codex, and gpt-5.3-codex.\n</app-context>"
+
+// TestGPT63CodexIdentityKnownSpellings 验证新增模型、快照和推理后缀沿用已知 GPT 的身份保留契约。
+func TestGPT63CodexIdentityKnownSpellings(t *testing.T) {
+	body := []byte("{\"instructions\":\"You are Codex, an agent based on GPT-5.\"}")
+	for _, model := range []string{
+		"gpt-6.3-astra", "gpt-6.3-astra-2026-12-11", "gpt-6.3-astra-high",
+		"openai/gpt-6.3-astra", "chatgpt/gpt-6.3-astra", "models/gpt-6.3-astra",
+	} {
+		t.Run(model, func(t *testing.T) {
+			account := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
+			require.False(t, shouldNeutralizeCodexIdentity(account, model))
+			normalized, err := normalizeCodexIdentityForUpstream(account, body, model)
+			require.NoError(t, err)
+			require.Equal(t, string(body), string(normalized))
+		})
+	}
+}

@@ -28,6 +28,7 @@ const deletableExtraKeys = new Set([
   'custom_base_url_enabled', 'custom_base_url', 'anthropic_passthrough', 'anthropic_apikey_auth_scheme',
   'web_search_emulation', 'responses_websockets_v2_enabled', 'openai_ws_enabled', 'openai_passthrough',
   'openai_oauth_passthrough', 'openai_responses_flatten_namespaces', 'openai_long_context_billing_enabled',
+  'openai_ignore_default_service_tier_downgrade',
   'openai_compact_mode', 'openai_responses_mode', 'images_url_to_b64_json', 'auto_pause_5h_threshold',
   'auto_pause_7d_threshold', 'auto_pause_5h_disabled', 'auto_pause_7d_disabled',
   'codex_image_generation_bridge_enabled', 'codex_image_generation_explicit_tool_policy',

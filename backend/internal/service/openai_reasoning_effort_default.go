@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -14,7 +15,7 @@ import (
 // openAIReasoningEffortDefaultPolicyContextKey 保存缺省等级使用的完整分组策略，避免兼容桥接的缺省过滤丢失规则。
 type openAIReasoningEffortDefaultPolicyContextKey struct{}
 
-// applyOpenAIReasoningEffortDefault 补齐 high 或渠道改写丢失的模型后缀等级；返回是否已补值并应用策略。
+// applyOpenAIReasoningEffortDefault 保留显式固定或持久推理选择，缺省时补齐 high 或被渠道剥离的后缀等级。
 func applyOpenAIReasoningEffortDefault(ctx context.Context, account *Account, body []byte, upstreamModel, effortPath string, requestedModels ...string) ([]byte, bool, error) {
 	if account == nil || account.Platform != PlatformOpenAI || len(body) == 0 {
 		return body, false, nil
@@ -37,6 +38,10 @@ func applyOpenAIReasoningEffortDefault(ctx context.Context, account *Account, bo
 	}
 	if !isOpenAICodexReasoningGPTModel(model) && model != "codex-auto-review" &&
 		model != "o1" && !strings.HasPrefix(model, "o1-20") && model != "o3" && !strings.HasPrefix(model, "o3-") && model != "o4-mini" && !strings.HasPrefix(model, "o4-mini-") {
+		return body, false, nil
+	}
+	// 持久推理对象本身就是显式选择，补入固定 effort 会生成互斥配置；上限由后续策略处理。
+	if openai.GPT63ModelID(model) != "" && gjson.GetBytes(body, "reasoning.experimental.persistent").IsObject() {
 		return body, false, nil
 	}
 	bodyModel := gjson.GetBytes(body, "model").String()
