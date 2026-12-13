@@ -46,3 +46,16 @@ describe('Ollama 账号角色补丁权限', () => {
     )).toEqual({ credentials: { account_mode: 'ollama_legacy', monthly_credit_usd: null } })
   })
 })
+
+describe('OpenAI 中转档位配置角色补丁', () => {
+  it.each([
+    { permissions: ['accounts.update'], expected: {} },
+    { permissions: ['accounts.configuration'], expected: { extra: { openai_ignore_default_service_tier_downgrade: null } } }
+  ])('关闭中转档位选项只允许配置角色显式删除：$permissions', ({ permissions, expected }) => {
+    expect(buildAccountRolePatch(
+      { extra: { openai_ignore_default_service_tier_downgrade: true } },
+      { extra: {} },
+      permission => permissions.includes(permission)
+    )).toEqual(expected)
+  })
+})
