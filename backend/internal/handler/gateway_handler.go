@@ -325,16 +325,21 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 		sessionKey = "gemini:" + sessionHash
 	}
 
-	// 查询粘性会话绑定的账号 ID
+	// 两级绑定只影响选号。sessionKey 仍按原规则用于 max_sessions 注册与失败释放。
+	affinity := h.gatewayService.ResolveClaudeCodeAffinity(c, apiKey, parsedReq.MetadataUserID)
 	var sessionBoundAccountID int64
 	if sessionKey != "" {
-		sessionBoundAccountID, _ = h.gatewayService.GetCachedSessionAccountID(c.Request.Context(), apiKey.GroupID, sessionKey)
+		if affinity != nil {
+			sessionBoundAccountID = affinity.BoundAccountID()
+		} else {
+			sessionBoundAccountID, _ = h.gatewayService.GetCachedSessionAccountID(c.Request.Context(), apiKey.GroupID, sessionKey)
+		}
 		// [DEBUG-STICKY] 打印粘性会话查询结果
 		reqLog.Info("sticky.cache_lookup",
 			zap.String("session_key", sessionKey),
 			zap.Int64("bound_account_id", sessionBoundAccountID),
 		)
-		if sessionBoundAccountID > 0 {
+		if affinity == nil && sessionBoundAccountID > 0 {
 			prefetchedGroupID := int64(0)
 			if apiKey.GroupID != nil {
 				prefetchedGroupID = *apiKey.GroupID
@@ -698,6 +703,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 
 	for {
 		fs := NewFailoverState(h.maxAccountSwitches, hasBoundSession)
+		retriedFullQueue := false
 		var lastPolicyFailure compositePoolAttemptPolicyFailure
 		retryWithFallback := false
 		schedAPIKey := currentAPIKey
@@ -721,7 +727,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			// 池请求把业务限制 deny 过的平台按 deniedPlatforms 整平台 mask 后重选
 			//（候选池 immutable，mask 只叠加在当前请求 ctx 之上）；无 deny 时
 			// 返回原 ctx，非池请求不经此分支，选号 ctx 与原行为一致。
-			selectCtx := c.Request.Context()
+			selectCtx := affinity.SelectionContext(c.Request.Context())
 			if isPoolRequest {
 				if maskedCtx, ok := compositePoolSelectionRetryContext(selectCtx, poolDenials); ok {
 					selectCtx = maskedCtx
@@ -731,6 +737,11 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			if err != nil {
 				if failoverClientGone(c) {
 					reqLog.Info("gateway.account_select_aborted_client_disconnected", zap.Error(err))
+					return
+				}
+				if retriedFullQueue && fs.LastFailoverErr == nil && errors.Is(err, service.ErrNoAvailableAccounts) {
+					// 只是排队冲突，未向上游发出请求；无可分流账号时保留原 429 语义。
+					h.handleStreamingAwareErrorWithCode(c, http.StatusTooManyRequests, "rate_limit_error", gatewayQueueFullCode, "Too many pending requests, please retry later", streamStarted)
 					return
 				}
 				if len(fs.FailedAccountIDs) == 0 {
@@ -820,7 +831,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				zap.Bool("slot_acquired", selection.Acquired),
 				zap.Bool("has_wait_plan", selection.WaitPlan != nil),
 				zap.Int64("sticky_bound_account_id", sessionBoundAccountID),
-				zap.Bool("sticky_honored", sessionBoundAccountID > 0 && sessionBoundAccountID == account.ID),
+				zap.Bool("sticky_honored", affinity.Prefers(account.ID) || (sessionBoundAccountID > 0 && sessionBoundAccountID == account.ID)),
 			)
 
 			// composite 账号池 per-attempt 平台策略：对实际选中平台补做 user×platform
@@ -918,6 +929,13 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						zap.Int64("account_id", account.ID),
 						zap.Int("max_waiting", selection.WaitPlan.MaxWaiting),
 					)
+					if !retriedFullQueue && affinity.Prefers(account.ID) {
+						// 快照与原子入队间最后一个名额被抢走，释放选号预占的会话槽，仅重选一次。
+						h.gatewayService.ReleaseAccountSession(context.Background(), account, sessionKey)
+						fs.FailedAccountIDs[account.ID] = struct{}{}
+						retriedFullQueue = true
+						continue
+					}
 					h.handleStreamingAwareErrorWithCode(c, http.StatusTooManyRequests, "rate_limit_error", gatewayQueueFullCode, "Too many pending requests, please retry later", streamStarted)
 					return
 				}
@@ -971,9 +989,12 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			selection.Account = latest
 			// 记录本请求注册过会话槽的账号（profit 准入后账号已定）
 			sessionSlotAccounts[account.ID] = account
-			// 等待路径保持既有 eager 绑定（无门时 helper 直接绑定）；调度器已
-			// 抢槽的直达路径无门时由选号内部绑定，这里只在门下补准入后绑定。
-			if selection.ProfitGateActive() || !selection.Acquired {
+			// 两级绑定在抢槽和利润终检通过后才允许占空键，避免把待选或被拒账号绑定给并发子任务。
+			if affinity != nil {
+				if err := affinity.BindOnAdmission(admissionCtx, account.ID); err != nil {
+					reqLog.Warn("gateway.claude_affinity_admission_failed", zap.Int64("account_id", account.ID), zap.Error(err))
+				}
+			} else if selection.ProfitGateActive() || !selection.Acquired {
 				if err := h.gatewayService.BindStickySessionAfterProfitAdmission(admissionCtx, currentAPIKey.GroupID, sessionKey, account.ID); err != nil {
 					reqLog.Warn("gateway.bind_sticky_session_after_profit_admission_failed", zap.Int64("account_id", account.ID), zap.Error(err))
 				}
@@ -1077,9 +1098,8 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				// 选号按客户端模型，转发按渠道映射后的模型：模型级账号状态按选号模型记录。
 				requestCtx = service.WithGatewaySchedulingModel(requestCtx, reqModel)
 			}
-			// 只记利润门准入的账号：准入时本请求自己写过绑定，failover 后可能留在键里；
-			// 不开门时每次转发前选号都已把键写成当前账号，键里的失败账号只能是别的请求写的
-			if selection.ProfitGateActive() {
+			// 普通绑定只记录利润门准入过的账号；两级绑定单独跟踪本请求首次占用的键。
+			if affinity == nil && selection.ProfitGateActive() {
 				attemptedAccountIDs = append(attemptedAccountIDs, account.ID)
 			}
 			canCrossFamilyDispatch := compositeOrPoolDispatchActive(isPoolRequest, schedAPIKey)
@@ -1257,6 +1277,12 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						ctx := service.WithoutCompositeRouteContext(context.WithValue(c.Request.Context(), ctxkey.ForcePlatform, ""))
 						c.Request = c.Request.WithContext(ctx)
 						currentAPIKey = fallbackAPIKey
+						if affinity != nil {
+							// 兜底组独立读取绑定，不把原分组的账号作为可替换值。
+							affinity = h.gatewayService.ResolveClaudeCodeAffinity(c, currentAPIKey, parsedReq.MetadataUserID)
+							sessionBoundAccountID = affinity.BoundAccountID()
+							hasBoundSession = sessionBoundAccountID > 0
+						}
 						currentSubscription = nil
 						isPoolRequest = false
 						poolDenials = newCompositePoolPlatformDenials()
@@ -1339,23 +1365,23 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				}
 			}
 
-			// 绑定粘性会话（成功转发后绑定/刷新）
-			// - 无现有绑定（首次请求）：创建绑定
-			// - 选中账号与粘性账号一致：刷新 TTL
-			// - 粘性账号因负载/RPM 被跳过、选中了其他账号：不覆盖原绑定，
-			//   下次请求粘性账号恢复后仍可命中
-			// 写入只覆盖缺失的键与本请求在利润门下 failover 掉的账号（准入时本请求自己写过它），
-			// 转发期间别的请求改绑的值不动。
+			// 成功后普通会话只补空键、同值续期或替换本次利润准入写入的失败账号。
+			// Claude Code 由两级绑定单独判断主账号失效或子任务迁移，均不得覆盖并发改绑。
 			failedOverAccountIDs := make([]int64, 0, len(attemptedAccountIDs))
 			for _, attemptedAccountID := range attemptedAccountIDs {
 				if attemptedAccountID != account.ID {
 					failedOverAccountIDs = append(failedOverAccountIDs, attemptedAccountID)
 				}
 			}
-			if sessionKey != "" && (sessionBoundAccountID == 0 || sessionBoundAccountID == account.ID) {
+			if affinity != nil || (sessionKey != "" && (sessionBoundAccountID == 0 || sessionBoundAccountID == account.ID)) {
 				// Forward has completed; finish the bounded write even if the client disconnects.
 				bindCtx, cancelBind := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
-				bindErr := h.gatewayService.BindStickySessionUnlessRebound(bindCtx, currentAPIKey.GroupID, sessionKey, account.ID, failedOverAccountIDs)
+				var bindErr error
+				if affinity != nil {
+					bindErr = h.gatewayService.CommitClaudeCodeAffinity(bindCtx, affinity, account.ID)
+				} else {
+					bindErr = h.gatewayService.BindStickySessionUnlessRebound(bindCtx, currentAPIKey.GroupID, sessionKey, account.ID, failedOverAccountIDs)
+				}
 				cancelBind()
 				if bindErr != nil {
 					reqLog.Warn("gateway.bind_sticky_session_failed", zap.Int64("account_id", account.ID), zap.Int("failed_over_account_count", len(failedOverAccountIDs)), zap.Error(bindErr))
@@ -2482,6 +2508,9 @@ func (h *GatewayHandler) CountTokens(c *gin.Context) {
 		APIKeyID:  apiKey.ID,
 	}
 	sessionHash := h.gatewayService.GenerateSessionHash(parsedReq)
+	// 计数请求可复用主会话或子任务绑定，但不据此迁移实际对话。
+	affinity := h.gatewayService.ResolveClaudeCodeAffinity(c, apiKey, parsedReq.MetadataUserID)
+	selectCtx := affinity.SelectionContext(c.Request.Context())
 
 	// 选择支持该模型的账号。池请求（B1：generic CountTokens 最小池化）选中纯
 	// OpenAI 族账号时该账号不可计数：跳过（记入排除集重选）而不是对
@@ -2490,7 +2519,7 @@ func (h *GatewayHandler) CountTokens(c *gin.Context) {
 	var excludedAccountIDs map[int64]struct{}
 	var account *service.Account
 	for {
-		account, err = h.gatewayService.SelectAccountForModelWithExclusions(c.Request.Context(), apiKey.GroupID, sessionHash, parsedReq.Model, excludedAccountIDs)
+		account, err = h.gatewayService.SelectAccountForModelWithExclusions(selectCtx, apiKey.GroupID, sessionHash, parsedReq.Model, excludedAccountIDs)
 		if err != nil {
 			reqLog.Warn("gateway.count_tokens_select_account_failed", zap.Error(err))
 			cls := classifyNoAccountErrorFromGin(c, h.gatewayService, apiKey, parsedReq.Model, parsedReq.Model, service.PlatformAnthropic)
