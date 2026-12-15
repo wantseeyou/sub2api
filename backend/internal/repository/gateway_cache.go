@@ -53,6 +53,43 @@ func (c *gatewayCache) SetSessionAccountID(ctx context.Context, groupID int64, s
 	return c.rdb.Set(ctx, key, accountID, ttl).Err()
 }
 
+// 独立前缀避免普通请求提供的原始 metadata.session_id 与其他用户的两级绑定发生冲突。
+const claudeCodeSessionPrefix = "claude_code_session:"
+
+// GetClaudeCodeBinding 一次读取本键和可选的主键，优先返回自身绑定及是否继承自主会话。
+func (c *gatewayCache) GetClaudeCodeBinding(ctx context.Context, key, parentKey string) (int64, bool, error) {
+	keys := []string{claudeCodeSessionPrefix + key}
+	if parentKey != "" {
+		keys = append(keys, claudeCodeSessionPrefix+parentKey)
+	}
+	values, err := c.rdb.MGet(ctx, keys...).Result()
+	if err != nil {
+		return 0, false, err
+	}
+	for i, value := range values {
+		if value != nil {
+			id, err := strconv.ParseInt(fmt.Sprint(value), 10, 64)
+			return id, i == 1, err
+		}
+	}
+	return 0, false, service.ErrStickySessionNotFound
+}
+
+// CreateClaudeCodeBinding 仅在键不存在时占用；已有同值也返回 false，避免并发请求误认自己有权在失败后换绑。
+func (c *gatewayCache) CreateClaudeCodeBinding(ctx context.Context, key string, accountID int64, ttl time.Duration) (bool, error) {
+	return c.rdb.SetNX(ctx, claudeCodeSessionPrefix+key, accountID, ttl).Result()
+}
+
+// CommitClaudeCodeBinding 只对本请求可替换的旧值开放换绑，其他请求的绑定和有效期均保留。
+func (c *gatewayCache) CommitClaudeCodeBinding(ctx context.Context, key string, accountID, previousID int64, ttl time.Duration) error {
+	var replaceable []int64
+	if previousID > 0 && previousID != accountID {
+		replaceable = []int64{previousID}
+	}
+	_, err := c.compareAndBindSession(ctx, claudeCodeSessionPrefix+key, accountID, replaceable, ttl)
+	return err
+}
+
 func (c *gatewayCache) RefreshSessionTTL(ctx context.Context, groupID int64, sessionHash string, ttl time.Duration) error {
 	key := buildSessionKey(groupID, sessionHash)
 	return c.rdb.Expire(ctx, key, ttl).Err()
@@ -102,6 +139,11 @@ func (c *gatewayCache) CompareAndBindSessionAccountID(ctx context.Context, group
 	if strings.TrimSpace(sessionHash) == "" || ttl <= 0 {
 		return false, errors.New("invalid sticky session bind")
 	}
+	return c.compareAndBindSession(ctx, buildSessionKey(groupID, sessionHash), accountID, replaceableAccountIDs, ttl)
+}
+
+// compareAndBindSession 在指定命名空间的完整键上原子执行条件换绑或同值续期。
+func (c *gatewayCache) compareAndBindSession(ctx context.Context, key string, accountID int64, replaceableAccountIDs []int64, ttl time.Duration) (bool, error) {
 	// The bound values are stored as decimal strings (see SetSessionAccountID).
 	args := make([]any, 0, 2+len(replaceableAccountIDs))
 	args = append(args, strconv.FormatInt(accountID, 10), ttl.Milliseconds())
@@ -111,7 +153,7 @@ func (c *gatewayCache) CompareAndBindSessionAccountID(ctx context.Context, group
 	n, err := compareAndBindStickySessionScript.Run(
 		ctx,
 		c.rdb,
-		[]string{buildSessionKey(groupID, sessionHash)},
+		[]string{key},
 		args...,
 	).Int()
 	return n == 1, err
@@ -208,6 +250,7 @@ func (c *gatewayCache) CompareAndDeleteOpenAIResponsesSessionWindow(ctx context.
 
 var _ service.OpenAIWSSessionPreemptionCache = (*gatewayCache)(nil)
 var _ service.GatewayStickySessionCompareCache = (*gatewayCache)(nil)
+var _ service.ClaudeCodeAffinityCache = (*gatewayCache)(nil)
 
 const (
 	grokVideoPendingBillingPrefix = "grok_video_pending:"
