@@ -161,7 +161,15 @@ func (s *GatewayService) SelectAccountWithLoadAwareness(ctx context.Context, gro
 
 	var stickyAccountID int64
 	var stickySource string
-	if prefetch := prefetchedStickyAccountIDFromContext(ctx, groupID); prefetch > 0 {
+	affinity := claudeAffinityForGroup(ctx, groupID)
+	if affinity != nil {
+		// 即使未命中也不能回查未按用户隔离的旧会话键。
+		stickyAccountID = affinity.preferredID
+		stickySource = "claude_code"
+		if stickyAccountID > 0 && affinity.boundID == 0 {
+			stickySource = "claude_parent"
+		}
+	} else if prefetch := prefetchedStickyAccountIDFromContext(ctx, groupID); prefetch > 0 {
 		stickyAccountID = prefetch
 		stickySource = "prefetch"
 		stickyTracker.initialAccountID = prefetch
@@ -237,29 +245,27 @@ func (s *GatewayService) SelectAccountWithLoadAwareness(ctx context.Context, gro
 				return s.newSelectionResult(ctx, groupID, account, true, result.ReleaseFunc, nil)
 			}
 
-			// 对于等待计划的情况，也需要先检查会话限制
+			waitTimeout, maxWaiting := cfg.FallbackWaitTimeout, cfg.FallbackMaxWaiting
+			if stickyAccountID > 0 && stickyAccountID == account.ID && s.concurrencyService != nil {
+				waitingCount, _ := s.concurrencyService.GetAccountWaitingCount(ctx, account.ID)
+				if waitingCount < cfg.StickySessionMaxWaiting {
+					waitTimeout, maxWaiting = cfg.StickySessionWaitTimeout, cfg.StickySessionMaxWaiting
+				} else if affinity != nil {
+					// 旧调度器也应在粘性队列满时分流，不能先占用原账号的会话名额。
+					localExcluded[account.ID] = struct{}{}
+					continue
+				}
+			}
 			if !s.checkAndRegisterSession(ctx, account, sessionHash) {
 				rollbackRejectedLegacyCandidate()
 				localExcluded[account.ID] = struct{}{}
 				continue
 			}
-
-			if stickyAccountID > 0 && stickyAccountID == account.ID && s.concurrencyService != nil {
-				waitingCount, _ := s.concurrencyService.GetAccountWaitingCount(ctx, account.ID)
-				if waitingCount < cfg.StickySessionMaxWaiting {
-					return s.newSelectionResult(ctx, groupID, account, false, nil, &AccountWaitPlan{
-						AccountID:      account.ID,
-						MaxConcurrency: account.Concurrency,
-						Timeout:        cfg.StickySessionWaitTimeout,
-						MaxWaiting:     cfg.StickySessionMaxWaiting,
-					})
-				}
-			}
 			return s.newSelectionResult(ctx, groupID, account, false, nil, &AccountWaitPlan{
 				AccountID:      account.ID,
 				MaxConcurrency: account.Concurrency,
-				Timeout:        cfg.FallbackWaitTimeout,
-				MaxWaiting:     cfg.FallbackMaxWaiting,
+				Timeout:        waitTimeout,
+				MaxWaiting:     maxWaiting,
 			})
 		}
 	}
@@ -475,7 +481,7 @@ func (s *GatewayService) SelectAccountWithLoadAwareness(ctx context.Context, gro
 							logger.LegacyPrintf("service.gateway", "[StickyCacheMiss] reason=%s account_id=%d session=%s current_rpm=%d base_rpm=%d",
 								stickyCacheMissReason, stickyAccountID, shortSessionHash(sessionHash), currentRPM, baseRPM)
 						}
-					} else {
+					} else if affinity == nil {
 						_ = s.cache.DeleteSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
 						markStickySelectionCleared(ctx)
 						logger.LegacyPrintf("service.gateway", "[StickyCacheMiss] reason=account_cleared account_id=%d session=%s current_rpm=0 base_rpm=0",
@@ -586,7 +592,7 @@ func (s *GatewayService) SelectAccountWithLoadAwareness(ctx context.Context, gro
 			if ok {
 				// 检查账户是否需要清理粘性会话绑定
 				clearSticky := shouldClearStickySession(account, requestedModel)
-				if clearSticky {
+				if clearSticky && affinity == nil {
 					slog.Debug("sticky.layer1_5_no_routing_clear",
 						"account_id", accountID,
 						"reason", "should_clear_sticky_session",
@@ -1570,7 +1576,7 @@ checkSchedulability:
 	case WindowCostSchedulable:
 		return true
 	case WindowCostStickyOnly:
-		return isSticky
+		return isSticky && canUseStickyReserve(ctx, account.ID)
 	case WindowCostNotSchedulable:
 		return false
 	}
@@ -1640,7 +1646,7 @@ func (s *GatewayService) isAccountSchedulableForRPM(ctx context.Context, account
 	case WindowCostSchedulable:
 		return true
 	case WindowCostStickyOnly:
-		return isSticky
+		return isSticky && canUseStickyReserve(ctx, account.ID)
 	case WindowCostNotSchedulable:
 		return false
 	}
@@ -2120,14 +2126,14 @@ func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, 
 		}
 		// 1) Sticky session only applies if the bound account is within the routing set.
 		if sessionHash != "" && s.cache != nil {
-			accountID, err := s.cache.GetSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
+			accountID, err := s.legacyStickyAccountID(ctx, groupID, sessionHash)
 			if err == nil && accountID > 0 && containsInt64(routingAccountIDs, accountID) {
 				if _, excluded := excludedIDs[accountID]; !excluded {
 					account, err := s.getSchedulableAccount(ctx, accountID)
 					// 检查账号分组归属和平台匹配（确保粘性会话不会跨分组或跨平台）
 					if err == nil {
 						clearSticky := shouldClearStickySession(account, requestedModel)
-						if clearSticky {
+						if clearSticky && claudeAffinityForGroup(ctx, groupID) == nil {
 							_ = s.cache.DeleteSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
 							markStickySelectionCleared(ctx)
 						}
@@ -2243,14 +2249,14 @@ func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, 
 
 	// 1. 查询粘性会话
 	if sessionHash != "" && s.cache != nil {
-		accountID, err := s.cache.GetSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
+		accountID, err := s.legacyStickyAccountID(ctx, groupID, sessionHash)
 		if err == nil && accountID > 0 {
 			if _, excluded := excludedIDs[accountID]; !excluded {
 				account, err := s.getSchedulableAccount(ctx, accountID)
 				// 检查账号分组归属和平台匹配（确保粘性会话不会跨分组或跨平台）
 				if err == nil {
 					clearSticky := shouldClearStickySession(account, requestedModel)
-					if clearSticky {
+					if clearSticky && claudeAffinityForGroup(ctx, groupID) == nil {
 						_ = s.cache.DeleteSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
 						markStickySelectionCleared(ctx)
 					}
@@ -2386,14 +2392,14 @@ func (s *GatewayService) selectAccountWithMixedScheduling(ctx context.Context, g
 		}
 		// 1) Sticky session only applies if the bound account is within the routing set.
 		if sessionHash != "" && s.cache != nil {
-			accountID, err := s.cache.GetSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
+			accountID, err := s.legacyStickyAccountID(ctx, groupID, sessionHash)
 			if err == nil && accountID > 0 && containsInt64(routingAccountIDs, accountID) {
 				if _, excluded := excludedIDs[accountID]; !excluded {
 					account, err := s.getSchedulableAccount(ctx, accountID)
 					// 检查账号分组归属和有效性：原生平台直接匹配，antigravity 需要启用混合调度
 					if err == nil {
 						clearSticky := shouldClearStickySession(account, requestedModel)
-						if clearSticky {
+						if clearSticky && claudeAffinityForGroup(ctx, groupID) == nil {
 							_ = s.cache.DeleteSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
 							markStickySelectionCleared(ctx)
 						}
@@ -2511,14 +2517,14 @@ func (s *GatewayService) selectAccountWithMixedScheduling(ctx context.Context, g
 
 	// 1. 查询粘性会话
 	if sessionHash != "" && s.cache != nil {
-		accountID, err := s.cache.GetSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
+		accountID, err := s.legacyStickyAccountID(ctx, groupID, sessionHash)
 		if err == nil && accountID > 0 {
 			if _, excluded := excludedIDs[accountID]; !excluded {
 				account, err := s.getSchedulableAccount(ctx, accountID)
 				// 检查账号分组归属和有效性：原生平台直接匹配，antigravity 需要启用混合调度
 				if err == nil {
 					clearSticky := shouldClearStickySession(account, requestedModel)
-					if clearSticky {
+					if clearSticky && claudeAffinityForGroup(ctx, groupID) == nil {
 						_ = s.cache.DeleteSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
 						markStickySelectionCleared(ctx)
 					}

@@ -1178,12 +1178,9 @@ func markStickySelectionBound(ctx context.Context) {
 	}
 }
 
-// bindGatewayStickySessionDuringSelection preserves the normal eager sticky
-// behavior unless a profit gate is installed. Profit-controlled requests bind
-// only after the terminal post-slot check, otherwise a rejected candidate could
-// overwrite a healthy pre-existing sticky binding.
+// bindGatewayStickySessionDuringSelection 仅普通请求在选号时预绑定；利润控制和 Claude Code 两级绑定均须等抢槽后准入。
 func (s *GatewayService) bindGatewayStickySessionDuringSelection(ctx context.Context, groupID *int64, sessionHash string, accountID int64) error {
-	if gatewayProfitControlGateActive(ctx) {
+	if gatewayProfitControlGateActive(ctx) || claudeAffinityForGroup(ctx, groupID) != nil {
 		return nil
 	}
 	if sessionHash == "" || accountID <= 0 || s.cache == nil {
