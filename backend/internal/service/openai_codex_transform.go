@@ -106,6 +106,7 @@ type codexOAuthTransformOptions struct {
 	OmitPromotedSystemMessagesFromInput bool
 	// ResponsesLite selects where an injected hosted tool is declared.
 	ResponsesLite bool
+	WebSocket     bool // 上游使用 WebSocket 时保留客户端声明的工具 ID。
 }
 
 const (
@@ -351,6 +352,7 @@ func applyCodexOAuthTransformWithOptions(reqBody map[string]any, opts codexOAuth
 		input = filterCodexInputWithOptions(input, codexInputFilterOptions{
 			PreserveReferences: needsToolContinuation,
 			PreserveCallIDs:    opts.PreserveToolCallIDs,
+			WebSocket:          opts.WebSocket,
 		})
 		reqBody["input"] = input
 		result.Modified = true
@@ -1632,6 +1634,7 @@ func isInstructionsEmpty(reqBody map[string]any) bool {
 type codexInputFilterOptions struct {
 	PreserveReferences bool
 	PreserveCallIDs    bool
+	WebSocket          bool // 工具声明与引用须沿用同一 WebSocket 预热帧的原始 ID。
 }
 
 // filterCodexInput 按需过滤 item_reference 与 id。
@@ -1785,7 +1788,10 @@ func normalizeCodexAdditionalToolsIDsBody(body []byte) ([]byte, bool, error) {
 func filterCodexInputWithOptions(input []any, opts codexInputFilterOptions) []any {
 	filtered := make([]any, 0, len(input))
 	referenceIDMappings := codexItemReferenceIDMappings(input, opts.PreserveCallIDs)
-	additionalToolsIDMappings := codexAdditionalToolsIDMappings(input)
+	var additionalToolsIDMappings map[string]string
+	if !opts.WebSocket {
+		additionalToolsIDMappings = codexAdditionalToolsIDMappings(input)
+	}
 	inputItemIDs := codexInputItemIDs(input)
 	inputCallIDs := codexInputCallIDs(input)
 	for _, item := range input {

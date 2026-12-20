@@ -421,8 +421,11 @@ func TestPinnedOpenAIModelsListOAuthSupplementsImageModelsWhenAllowed(t *testing
 	mappedOAuth.Credentials["model_mapping"] = map[string]any{
 		"gpt-6.3-astra":  "gpt-6.3-astra",
 		"custom-img":     "gpt-image-2",
+		"gpt-image-2":    "absent-text-model",
 		"gpt-image-fake": "absent-text-model",
 	}
+	mappedPassthrough := *mappedOAuth
+	mappedPassthrough.Extra = map[string]any{"openai_passthrough": true}
 
 	apiAccount := newCodexModelsAPIKeyTestAccount("https://models.example/v1")
 	apiAccount.Status, apiAccount.Schedulable = StatusActive, true
@@ -434,6 +437,7 @@ func TestPinnedOpenAIModelsListOAuthSupplementsImageModelsWhenAllowed(t *testing
 		23: {*mappedOAuth},
 		24: {*apiAccount},
 		25: {*apiAccount, *oauthAccount},
+		26: {mappedPassthrough},
 	}}
 
 	listIDsAndMap := func(body []byte) ([]string, map[string]map[string]any) {
@@ -490,17 +494,20 @@ func TestPinnedOpenAIModelsListOAuthSupplementsImageModelsWhenAllowed(t *testing
 	})
 
 	t.Run("mapped oauth account exposes image aliases and ignores text-target lookalikes", func(t *testing.T) {
-		group := &Group{
-			ID: 23, Platform: PlatformOpenAI, AllowImageGeneration: true,
-			CodexModelsManifestConfig: GroupCodexModelsManifestConfig{Enabled: true, AccountIDs: []int64{3}},
+		for _, groupID := range []int64{23, 26} {
+			group := &Group{
+				ID: groupID, Platform: PlatformOpenAI, AllowImageGeneration: true,
+				CodexModelsManifestConfig: GroupCodexModelsManifestConfig{Enabled: true, AccountIDs: []int64{3}},
+			}
+			resp, _, err := s.FetchPinnedOpenAIModelsList(context.Background(), group, 3, "")
+			require.NoError(t, err)
+			ids, _ := listIDsAndMap(resp.Body)
+			require.Contains(t, ids, "gpt-6.3-astra")
+			require.Contains(t, ids, "custom-img")
+			require.NotContains(t, ids, "gpt-image-2")
+			require.NotContains(t, ids, "gpt-image-fake")
+			require.NotContains(t, ids, "gpt-image-1")
 		}
-		resp, _, err := s.FetchPinnedOpenAIModelsList(context.Background(), group, 3, "")
-		require.NoError(t, err)
-		ids, _ := listIDsAndMap(resp.Body)
-		require.Contains(t, ids, "gpt-6.3-astra")
-		require.Contains(t, ids, "custom-img")
-		require.NotContains(t, ids, "gpt-image-fake")
-		require.NotContains(t, ids, "gpt-image-1")
 	})
 
 	t.Run("api-key only pinned group keeps upstream list authoritative", func(t *testing.T) {

@@ -66,6 +66,72 @@ func TestOpenAIWSCompatibilityKeepsAdditionalToolsIDs(t *testing.T) {
 	})
 }
 
+// TestOpenAIHTTPToWSAdditionalToolsIDs 验证转发和透传均按最终出站协议处理声明及引用的 ID。
+func TestOpenAIHTTPToWSAdditionalToolsIDs(t *testing.T) {
+	body := []byte(`{"model":"gpt-5.4","instructions":"test","input":[` +
+		`{"type":"additional_tools","id":"` + testCodexAdditionalToolsUUIDID + `","role":"developer","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]},` +
+		`{"type":"item_reference","id":"` + testCodexAdditionalToolsUUIDID + `"},` +
+		`{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}`)
+	for _, tc := range []struct {
+		name        string // 转发方式与实际出站协议。
+		passthrough bool   // 是否使用透传账号。
+		oversized   bool   // 是否触发超限回退到 HTTP。
+	}{
+		{"ws", false, false},
+		{"passthrough_ws", true, false},
+		{"oversized_http", false, true},
+		{"passthrough_oversized_http", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{}
+			ws := &cfg.Gateway.OpenAIWS
+			ws.Enabled, ws.OAuthEnabled, ws.ResponsesWebsocketsV2 = true, true, true
+			ws.MaxConnsPerAccount, ws.MaxIdlePerAccount = 1, 1
+			ws.HTTPBridgeEnabled = true
+			if tc.oversized {
+				ws.HTTPBridgeThresholdBytes = int64(len(body))
+			}
+			conn := &openAIWSCaptureConn{events: [][]byte{
+				[]byte(`{"type":"response.completed","response":{"id":"resp_ids","model":"gpt-5.4","status":"completed","usage":{"input_tokens":1,"output_tokens":1}}}`),
+			}}
+			pool := newOpenAIWSConnPool(cfg)
+			pool.setClientDialerForTest(&openAIWSCaptureDialer{conn: conn})
+			t.Cleanup(pool.Close)
+			upstream := instructionsEchoUpstream("null")
+			svc := &OpenAIGatewayService{
+				cfg: cfg, httpUpstream: upstream, cache: &stubGatewayCache{},
+				openaiWSResolver: NewOpenAIWSProtocolResolver(cfg), openaiWSPool: pool,
+				toolCorrector: NewCodexToolCorrector(),
+			}
+			account := &Account{
+				ID: 101, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 1,
+				Credentials: map[string]any{"access_token": "test-token", "chatgpt_account_id": "acct-test"},
+				Extra: map[string]any{
+					"openai_passthrough": tc.passthrough, "openai_http_to_ws_enabled": true,
+					"responses_websockets_v2_enabled": true,
+				},
+			}
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			SetOpenAIClientTransport(c, OpenAIClientTransportHTTP)
+			result, err := svc.Forward(c.Request.Context(), c, account, body)
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.Equal(t, !tc.oversized, result.OpenAIWSMode)
+			var sent, want string
+			if tc.oversized {
+				require.Nil(t, conn.lastWrite)
+				sent, want = string(upstream.lastBody), testCodexAdditionalToolsCompactID
+			} else {
+				require.Empty(t, upstream.lastBody)
+				sent, want = requestToJSONString(conn.lastWrite), testCodexAdditionalToolsUUIDID
+			}
+			require.Equal(t, want, gjson.Get(sent, `input.#(type=="additional_tools").id`).String())
+			require.Equal(t, want, gjson.Get(sent, `input.#(type=="item_reference").id`).String())
+		})
+	}
+}
+
 // A WebSocket frame bridged to HTTP gets the HTTP compaction of
 // additional_tools ids again for OAuth accounts; API-key accounts are untouched.
 func TestOpenAIWSHTTPBridgeCompactsAdditionalToolsIDsForOAuth(t *testing.T) {

@@ -227,6 +227,8 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 			Config:        s.cfg,
 			ResponsesLite: responsesLite,
 			Compact:       isOpenAIResponsesCompactPath(c),
+			// 透传在规范化后才确定出站协议，先保留 WS 所需的原始 ID，确定走 HTTP 后再压缩。
+			WebSocket: true,
 		})
 		if normalizeErr != nil {
 			return nil, fmt.Errorf("normalize passthrough Responses compatibility: %w", normalizeErr)
@@ -421,6 +423,10 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		return result, nil
 	}
 
+	body, err = compactOpenAIWSHTTPBridgeAdditionalToolsIDs(account, body)
+	if err != nil {
+		return nil, err
+	}
 	agentTaskRecoveryTried := false
 	compactModelFallbackRetried := false
 	rejectedFieldRetryState := openAIResponsesRejectedFieldRetryStateForRequest(c, body)
