@@ -32,7 +32,16 @@ import (
 //
 // Responses WebSocket 的帧不经过这里，由 ResponsesWebSocket 对每一帧执行同一规则。
 func RejectConflictingRequestFields() gin.HandlerFunc {
+	return CheckGatewayFields(nil)
+}
+
+// CheckGatewayFields 在字段检查通过后向可选的旁路观察者提供只读原文，观察者负责调用 c.Next。
+func CheckGatewayFields(observe func(*gin.Context, []byte)) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if observe != nil && c.Request != nil && c.Request.Method == http.MethodGet && c.IsWebsocket() {
+			observe(c, nil)
+			return
+		}
 		if c.Request == nil || c.Request.Body == nil || c.Request.Body == http.NoBody {
 			c.Next()
 			return
@@ -58,6 +67,7 @@ func RejectConflictingRequestFields() gin.HandlerFunc {
 			AbortWithRequestBodyReadFailure(c, "middleware.request_field_conflict", err)
 			return
 		}
+		original := body
 		if doc := requestmodel.TrimUTF8BOM(body); len(doc) != len(body) && requestmodel.LooksLikeJSON(doc) {
 			body = doc
 		}
@@ -65,6 +75,10 @@ func RejectConflictingRequestFields() gin.HandlerFunc {
 
 		field, conflict := requestmodel.ConflictingField(c.GetHeader("Content-Type"), body)
 		if !conflict {
+			if observe != nil {
+				observe(c, original)
+				return
+			}
 			c.Next()
 			return
 		}

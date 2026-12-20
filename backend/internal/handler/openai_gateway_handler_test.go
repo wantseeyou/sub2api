@@ -2185,6 +2185,7 @@ func TestOpenAIWSNativeCompactionPreservedAcrossFailover(t *testing.T) {
 }
 
 type openAIResponsesWSUsageLogCase struct {
+	archiveMiddleware      gin.HandlerFunc // 可选归档入口，用真实转发链验证多轮与计费一致。
 	simpleModeRejectAtRead int64
 	compositeResolver      *service.CompositeRouteResolver
 	accountPlatform        string
@@ -3431,6 +3432,9 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 		}
 		c.Next()
 	})
+	if tc.archiveMiddleware != nil {
+		router.Use(tc.archiveMiddleware)
+	}
 	router.GET("/openai/v1/responses", h.ResponsesWebSocket)
 	handlerServer := httptest.NewServer(router)
 	defer handlerServer.Close()

@@ -108,6 +108,7 @@ func resetWSRetryAccountModeration(
 	if legacyDecision == nil || !legacyDecision.Blocked {
 		return nil
 	}
+	markArchiveBlocked(c)
 	return &securityaudit.Decision{
 		Kind:           securityaudit.DecisionBlock,
 		HTTPStatus:     contentModerationStatus(legacyDecision),
@@ -174,6 +175,7 @@ func checkSelectedAccountModeration(c *gin.Context, accountID int64) *securityau
 		},
 	}
 	if legacyDecision.Blocked {
+		markArchiveBlocked(c)
 		decision.Kind = securityaudit.DecisionBlock
 		decision.HTTPStatus = contentModerationStatus(legacyDecision)
 		decision.ErrorCode = "content_policy_violation"
