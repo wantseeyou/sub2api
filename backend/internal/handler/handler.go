@@ -2,6 +2,7 @@ package handler
 
 import (
 	"github.com/Wei-Shaw/sub2api/internal/handler/admin"
+	"github.com/Wei-Shaw/sub2api/internal/requestarchive"
 	"github.com/Wei-Shaw/sub2api/internal/securityaudit"
 )
 
@@ -49,6 +50,7 @@ type AdminHandlers struct {
 
 // Handlers contains all HTTP handlers
 type Handlers struct {
+	RequestArchive   *requestarchive.Archive // 网关专用归档器，未启用时为空。
 	Auth             *AuthHandler
 	User             *UserHandler
 	MCPOAuth         *MCPOAuthHandler

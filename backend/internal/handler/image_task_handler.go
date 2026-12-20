@@ -129,6 +129,10 @@ func (h *AsyncImageHandler) Submit(c *gin.Context) {
 		"poll_url":   pollURL,
 	})
 
+	// 只有创建成功才将归档交给已经复制的任务上下文，避免在 202 返回时过早提交。
+	if currentArchive(taskCtx) != nil {
+		c.Set(archiveContextKey, nil)
+	}
 	go h.run(task.ID, platform, taskCtx, recorder, cancel)
 }
 
@@ -229,6 +233,9 @@ func (h *AsyncImageHandler) executeWithGateway(platform string, c *gin.Context) 
 
 func (h *AsyncImageHandler) run(taskID, platform string, taskCtx *gin.Context, recorder *httptest.ResponseRecorder, cancel context.CancelFunc) {
 	defer cancel()
+	if archive := currentArchive(taskCtx); archive != nil {
+		defer archive.finish(0)
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			logger.L().Error("image_task.execution_panicked", zap.String("task_id", taskID), zap.Any("panic", recovered))

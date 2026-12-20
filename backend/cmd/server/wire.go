@@ -15,6 +15,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/Wei-Shaw/sub2api/internal/repository"
+	"github.com/Wei-Shaw/sub2api/internal/requestarchive"
 	"github.com/Wei-Shaw/sub2api/internal/securityaudit"
 	"github.com/Wei-Shaw/sub2api/internal/server"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -154,6 +155,7 @@ func provideCleanup(
 	openAIAutoReset *service.OpenAIQuotaAutoResetService,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
+	archive *requestarchive.Archive,
 ) func() {
 	return provideAppLifecycle(
 		entClient,
@@ -211,6 +213,7 @@ func provideCleanup(
 		openAIAutoReset,
 		promptAudit,
 		pluginManager,
+		archive,
 	).Cleanup
 }
 
@@ -270,6 +273,7 @@ func provideAppLifecycle(
 	openAIAutoReset *service.OpenAIQuotaAutoResetService,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
+	archive *requestarchive.Archive,
 ) *AppLifecycle {
 	type cleanupStep struct {
 		name string
@@ -514,6 +518,7 @@ func provideAppLifecycle(
 					}
 					return nil
 				}},
+				{"RequestArchive", func() error { return archive.Shutdown(ctx) }},
 				{"PromptAuditService", func() error {
 					if promptAudit != nil {
 						return promptAudit.Shutdown(ctx)

@@ -65,7 +65,7 @@ func (h *OpenAIGatewayHandler) checkSecurityAuditStage(c *gin.Context, reqLog *z
 	return runSecurityAudit(c, reqLog, h.securityAuditCoordinator, h.contentModerationService, apiKey, subject, protocol, model, body, stage)
 }
 
-func runSecurityAudit(c *gin.Context, reqLog *zap.Logger, coordinator *securityaudit.Coordinator, legacy *service.ContentModerationService, apiKey *service.APIKey, subject middleware2.AuthSubject, protocol, model string, body []byte, stage string) *securityaudit.Decision {
+func runSecurityAudit(c *gin.Context, reqLog *zap.Logger, coordinator *securityaudit.Coordinator, legacy *service.ContentModerationService, apiKey *service.APIKey, subject middleware2.AuthSubject, protocol, model string, body []byte, stage string) (result *securityaudit.Decision) {
 	if c == nil || c.Request == nil {
 		return nil
 	}
@@ -80,6 +80,10 @@ func runSecurityAudit(c *gin.Context, reqLog *zap.Logger, coordinator *securitya
 		legacyInput.AccountID = boundAccountIDFromGinContext(c)
 	}
 	deferredLegacy := deferAccountModerationIfNeeded(c, reqLog, legacy, legacyInput)
+	if archive := currentArchive(c); archive != nil {
+		// 仅观察决定；后续视频帧、延迟审核和换号仍可能触发拦截。
+		defer func() { archive.decision(c, legacyInput.Model, protocol, result) }()
+	}
 	if coordinator == nil {
 		if deferredLegacy {
 			if cacheCompletion {

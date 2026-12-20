@@ -243,6 +243,8 @@ func (e *OpenAIWSClientCloseError) Reason() string {
 
 // OpenAIWSIngressHooks 定义入站 WS 每个 turn 的生命周期回调。
 type OpenAIWSIngressHooks struct {
+	// ClientFrame 只传递后续轮次的只读客户端原帧，不对首帧或内部重放重复触发。
+	ClientFrame   func(turn int, raw []byte)
 	BridgeHistory *ResponsesWSBridgeHistory
 	// ClientLifecycleContext is the request context before an ingress lease
 	// adds its independent cancellation signal. Downstream writes bind to it
