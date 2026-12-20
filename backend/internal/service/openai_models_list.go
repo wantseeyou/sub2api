@@ -343,7 +343,8 @@ func (s *OpenAIGatewayService) FetchPinnedOpenAIModelsList(ctx context.Context, 
 			seen[id] = struct{}{}
 		}
 		for _, result := range results {
-			for _, model := range openAIOAuthSupplementImageModels(result.account, seen) {
+			// 公开目录按实际转发目标补齐图片别名，透传账号也应用显式映射。
+			for _, model := range openAIOAuthSupplementImageModels(result.account, seen, false) {
 				raw, marshalErr := json.Marshal(model)
 				if marshalErr != nil {
 					return nil, nil, marshalErr
@@ -382,15 +383,11 @@ func parsePositiveJSONInt64(raw json.RawMessage) (int64, bool) {
 	return value, true
 }
 
-// openAIOAuthSupplementImageModels returns locally supported GPT image models
-// that OpenAI's Codex manifest omits (it lists Responses drivers, not
-// image_generation models). Shared by the admin test picker and pinned
-// /v1/models discovery so both apply identical passthrough and mapping rules.
-func openAIOAuthSupplementImageModels(account *Account, seen map[string]struct{}) []openai.Model {
+// openAIOAuthSupplementImageModels 补齐 Codex 清单缺少的图片模型并去重；仅后台透传测试按原生名称判断。
+func openAIOAuthSupplementImageModels(account *Account, seen map[string]struct{}, nativeOnly bool) []openai.Model {
 	if account == nil || !account.IsOpenAIOAuthLike() {
 		return nil
 	}
-	passthrough := account.IsOpenAIPassthroughEnabled()
 	if seen == nil {
 		seen = make(map[string]struct{})
 	}
@@ -402,19 +399,13 @@ func openAIOAuthSupplementImageModels(account *Account, seen map[string]struct{}
 		if !IsGPTImageGenerationModel(model.ID) || !account.IsModelSupported(model.ID) {
 			continue
 		}
-		if !passthrough && !IsGPTImageGenerationModel(account.GetMappedModel(model.ID)) {
+		if !nativeOnly && !IsGPTImageGenerationModel(account.GetMappedModel(model.ID)) {
 			continue
 		}
 		supplemented = append(supplemented, model)
 		seen[model.ID] = struct{}{}
 	}
-	// Image models that a configured alias points at are absent from the Codex
-	// manifest, so the projection alone cannot surface them. Resolve each public
-	// name to its target and keep the entry when that target is an image model.
-	// Judging by the target rather than the public name keeps a lookalike name
-	// (for example an alias spelled "gpt-image-*" that maps to a text model)
-	// from being synthesized. Passthrough keeps native image names without
-	// applying mapping targets.
+	// 公开名称可能像图片模型却指向文本模型，或反之，不能只看前缀。
 	mapping := account.GetModelMapping()
 	if len(mapping) == 0 {
 		return supplemented
@@ -432,7 +423,7 @@ func openAIOAuthSupplementImageModels(account *Account, seen map[string]struct{}
 			continue
 		}
 		target := publicID
-		if !passthrough {
+		if !nativeOnly {
 			target = account.GetMappedModel(publicID)
 		}
 		if !IsGPTImageGenerationModel(target) {

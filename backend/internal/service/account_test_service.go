@@ -222,7 +222,8 @@ func (s *AccountTestService) FetchOpenAIAccountModels(ctx context.Context, accou
 		for _, model := range payload.Data {
 			seen[model.ID] = struct{}{}
 		}
-		payload.Data = append(payload.Data, openAIOAuthSupplementImageModels(account, seen)...)
+		// 后台测试保留透传账号的原生图片选项，不把历史映射别名加入下拉框。
+		payload.Data = append(payload.Data, openAIOAuthSupplementImageModels(account, seen, account.IsOpenAIPassthroughEnabled())...)
 	}
 	return payload.Data, nil
 }

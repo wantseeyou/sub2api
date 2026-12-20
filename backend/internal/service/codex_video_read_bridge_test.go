@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openaivideo"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/gin-gonic/gin"
@@ -1048,14 +1049,19 @@ func TestCodexVideoReadBridgeIncrementalSSEDefaultReasoningAndClientModel(t *tes
 	cfg := &config.Config{}
 	cfg.Gateway.CodexVideoReadBridgeEnabled = true
 	svc := &OpenAIGatewayService{cfg: cfg, httpUpstream: upstream}
+	proxyID := int64(42)
 	account := &Account{
 		ID:       91,
 		Platform: PlatformOpenAI,
 		Type:     AccountTypeOAuth,
+		ProxyID:  &proxyID,
+		Proxy:    &Proxy{Timezone: "Asia/Tokyo"},
 		Extra:    map[string]any{codexThreadIsolationExtraKey: true},
 		Credentials: map[string]any{
 			"access_token":       "tok",
 			"chatgpt_account_id": "acct_91",
+			// 归一化后仍发往 gpt-5.4，但未知提供方不能继承官方身份。
+			"model_mapping": map[string]any{"gpt-5.4": "private/gpt-5.4"},
 		},
 	}
 
@@ -1063,10 +1069,11 @@ func TestCodexVideoReadBridgeIncrementalSSEDefaultReasoningAndClientModel(t *tes
 	// while client originally requested "public-video-alias".
 	reqBody := []byte(`{
 		"model": "gpt-5.4",
+		"instructions": "You are Codex, an agent based on GPT-5.",
 		"include": ["web_search_call.action.sources"],
 		"tools": [{"type": "video_read", "execution": "server"}],
 		"input": [{"type": "message", "role": "user", "content": [
-			{"type": "input_text", "text": "inspect"},
+			{"type": "input_text", "text": "<environment_context><timezone>UTC</timezone></environment_context>"},
 			{"type": "input_video_reference", "execution": "server", "file_id": "` + stagedFileID + `"}
 		]}]
 	}`)
@@ -1110,6 +1117,9 @@ func TestCodexVideoReadBridgeIncrementalSSEDefaultReasoningAndClientModel(t *tes
 	require.NotEqual(t, "client-thread", thread)
 	require.Equal(t, thread, gjson.GetBytes(codexBodies[1], "client_metadata.thread_id").String())
 	for i, b := range codexBodies {
+		require.Equal(t, "gpt-5.4", gjson.GetBytes(b, "model").String())
+		require.Equal(t, "You are an AI agent.\n\n"+antigravity.CodexIdentityIsolationInstruction, gjson.GetBytes(b, "instructions").String())
+		require.Contains(t, gjson.GetBytes(b, "input.0.content.0.text").String(), "<timezone>Asia/Tokyo</timezone>")
 		require.Equal(t, "high", gjson.GetBytes(b, "reasoning.effort").String())
 		var includes []string
 		for _, item := range gjson.GetBytes(b, "include").Array() {

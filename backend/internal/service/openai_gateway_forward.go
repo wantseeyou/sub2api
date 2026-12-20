@@ -679,6 +679,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				PreserveToolCallIDs:                 true,
 				OmitPromotedSystemMessagesFromInput: omitPromotedSystemMessages,
 				ResponsesLite:                       responsesLite,
+				WebSocket:                           wsDecision.Transport == OpenAIUpstreamTransportResponsesWebsocketV2,
 			})
 			ensureCodexOAuthInstructionsField(decoded)
 			markDecodedModified()
@@ -689,6 +690,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				SkipDefaultInstructions:             cacheableDefault,
 				OmitPromotedSystemMessagesFromInput: omitPromotedSystemMessages,
 				ResponsesLite:                       responsesLite,
+				WebSocket:                           wsDecision.Transport == OpenAIUpstreamTransportResponsesWebsocketV2,
 			})
 		}
 		if codexResult.Error != nil {

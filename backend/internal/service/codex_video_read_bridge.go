@@ -880,6 +880,16 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 	}
 	SetOpsUpstreamModel(c, upstreamModel)
 
+	// 先按原文识别客户端，再按显式映射改写发送副本；多轮推理共用同一份环境时间。
+	body, err := normalizeCodexIdentityForUpstream(account, body, billingModel)
+	if err != nil {
+		return nil, err
+	}
+	body, err = s.rewriteCodexEnvironmentTime(ctx, account, body, startTime)
+	if err != nil {
+		return nil, err
+	}
+
 	token, _, err := s.GetAccessToken(ctx, account)
 	if err != nil {
 		return nil, err
