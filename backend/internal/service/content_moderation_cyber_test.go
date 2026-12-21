@@ -49,7 +49,7 @@ func (r *cyberOrderingTestRepo) ListLogs(ctx context.Context, filter ContentMode
 	return nil, nil, nil
 }
 
-func (r *cyberOrderingTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool) (int, error) {
+func (r *cyberOrderingTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, exclude ContentModerationBanExclusions) (int, error) {
 	return 0, nil
 }
 
@@ -358,18 +358,18 @@ func TestRecordCyberPolicyEvent_CreateLogBeforeEmail(t *testing.T) {
 }
 
 // banCountArgsTestRepo 在 contentModerationTestRepo 基础上记录
-// CountFlaggedByUserSince 收到的 excludeCyberPolicy 参数，供透传断言。
+// CountFlaggedByUserSince 收到的 exclude.CyberPolicy 参数，供透传断言。
 type banCountArgsTestRepo struct {
 	contentModerationTestRepo
 	argsMu     sync.Mutex
 	countCalls []bool
 }
 
-func (r *banCountArgsTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool) (int, error) {
+func (r *banCountArgsTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, exclude ContentModerationBanExclusions) (int, error) {
 	r.argsMu.Lock()
-	r.countCalls = append(r.countCalls, excludeCyberPolicy)
+	r.countCalls = append(r.countCalls, exclude.CyberPolicy)
 	r.argsMu.Unlock()
-	return r.contentModerationTestRepo.CountFlaggedByUserSince(ctx, userID, since, excludeCyberPolicy)
+	return r.contentModerationTestRepo.CountFlaggedByUserSince(ctx, userID, since, exclude)
 }
 
 func (r *banCountArgsTestRepo) snapshotCountCalls() []bool {

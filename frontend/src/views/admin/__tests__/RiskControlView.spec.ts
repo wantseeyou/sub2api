@@ -264,6 +264,39 @@ describe('admin RiskControlView', () => {
     wrapper.unmount()
   })
 
+  it('labels upstream prompt policy hits and saves their ban setting independently', async () => {
+    getConfig.mockResolvedValue({ ...baseConfig(), cyber_policy_exclude_from_ban_count: true })
+    const row: ContentModerationLog = {
+      engine_meta: null, id: 2, request_id: 'prompt-1', user_id: 100, user_email: 'u@example.com',
+      api_key_id: 9, api_key_name: 'key', group_id: 7, group_name: 'test', endpoint: '/v1/responses',
+      provider: 'openai', model: 'gpt-6.1-sol', mode: 'post_upstream', action: 'invalid_prompt', flagged: true,
+      highest_category: 'invalid_prompt', highest_score: 1, matched_keyword: '', category_scores: {}, threshold_snapshot: {},
+      input_excerpt: '', upstream_latency_ms: null, error: 'Invalid prompt: your prompt was flagged as potentially violating our usage policy.',
+      violation_count: 0, auto_banned: false, email_sent: false, user_status: 'active', queue_delay_ms: null,
+      created_at: '2026-12-21T02:51:20Z',
+    }
+    listLogs.mockResolvedValue({ items: [row], total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mount(RiskControlView, { global: { stubs: {
+      AppLayout: AppLayoutStub, BaseDialog: BaseDialogStub, Icon: true, Select: true, Pagination: true,
+      ModelWhitelistSelector: ModelWhitelistSelectorStub, ProxySelector: true,
+    } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('admin.riskControl.action.invalidPrompt')
+    expect(wrapper.text()).toContain('admin.riskControl.violationNotCounted')
+    await findButtonByText(wrapper, 'admin.riskControl.openSettings').trigger('click')
+    await findButtonByText(wrapper, 'admin.riskControl.tabs.response').trigger('click')
+    const toggle = wrapper.get('[data-testid="invalid-prompt-exclude-ban"]')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+    await toggle.trigger('click')
+    await findButtonByText(wrapper, 'admin.riskControl.saveConfig').trigger('click')
+    await flushPromises()
+    expect(updateConfig).toHaveBeenCalledWith(expect.objectContaining({
+      invalid_prompt_exclude_from_ban_count: false,
+      cyber_policy_exclude_from_ban_count: true,
+    }))
+    wrapper.unmount()
+  })
+
   it('renders image safety rejections as log-only hits, not audit errors', async () => {
     const row: ContentModerationLog = {
       engine_meta: null, id: 1, request_id: 'req-1', user_id: 100, user_email: 'u@example.com',

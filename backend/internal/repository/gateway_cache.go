@@ -405,8 +405,13 @@ const (
 	cyberSessionRedisCommandMaxKeys     = 128
 )
 
-func cyberSessionTranscriptLengthsKey(apiKeyID int64) string {
-	return cyberSessionTranscriptLengthsPrefix + strconv.FormatInt(apiKeyID, 10)
+// 历史长度索引也要按策略隔离，否则较短的屏蔽时间会提前清除另一策略的索引。
+func cyberSessionTranscriptLengthsKey(apiKeyID int64, scopeKey string) string {
+	prefix := cyberSessionTranscriptLengthsPrefix
+	if service.IsInvalidPromptSessionBlock(scopeKey) {
+		prefix += "invalid_prompt:"
+	}
+	return prefix + strconv.FormatInt(apiKeyID, 10)
 }
 
 // SetCyberSessionBlocked writes exact blocks in bounded transactions. The
@@ -447,7 +452,7 @@ func (c *gatewayCache) SetCyberSessionBlocked(ctx context.Context, block service
 	}
 	pipe := c.rdb.TxPipeline()
 	if len(block.TranscriptLengths) > 0 {
-		lengthsKey := cyberSessionTranscriptLengthsKey(block.APIKeyID)
+		lengthsKey := cyberSessionTranscriptLengthsKey(block.APIKeyID, block.ScopeKey)
 		members := make([]any, len(block.TranscriptLengths))
 		for i, length := range block.TranscriptLengths {
 			members[i] = length
@@ -475,7 +480,7 @@ func (c *gatewayCache) CyberSessionTranscriptLengths(ctx context.Context, apiKey
 	}
 	members, err := cyberSessionTranscriptLengthsScript.Run(ctx, c.rdb, []string{
 		cyberSessionScopePrefix + scopeKey,
-		cyberSessionTranscriptLengthsKey(apiKeyID),
+		cyberSessionTranscriptLengthsKey(apiKeyID, scopeKey),
 	}).StringSlice()
 	if err != nil {
 		return nil, err

@@ -81,7 +81,7 @@ func TestGatewayCacheCyberBlockWritesScopeLengthsAndExactKeysTogether(t *testing
 	require.NoError(t, err)
 	require.Equal(t, "block-1", matched)
 	require.Greater(t, server.TTL(cyberSessionScopePrefix+"scope-1"), time.Duration(0))
-	require.Greater(t, server.TTL(cyberSessionTranscriptLengthsKey(7)), time.Duration(0))
+	require.Greater(t, server.TTL(cyberSessionTranscriptLengthsKey(7, "scope-1")), time.Duration(0))
 	require.Equal(t, server.TTL(cyberSessionBlockPrefix+"block-1"), server.TTL(cyberSessionBlockPrefix+"block-2"))
 }
 
@@ -94,7 +94,7 @@ func TestGatewayCacheCyberBlockWithoutScopeSkipsTranscriptIndex(t *testing.T) {
 
 	ctx := context.Background()
 	require.NoError(t, store.SetCyberSessionBlocked(ctx, service.CyberSessionBlock{APIKeyID: 7, Keys: []string{"explicit"}, TranscriptLengths: []int{3}}, time.Minute))
-	require.False(t, server.Exists(cyberSessionTranscriptLengthsKey(7)))
+	require.False(t, server.Exists(cyberSessionTranscriptLengthsKey(7, "scope-1")))
 	matched, err := store.FindCyberSessionBlocked(ctx, []string{"explicit"})
 	require.NoError(t, err)
 	require.Equal(t, "explicit", matched)
@@ -127,4 +127,32 @@ func TestGatewayCacheCyberBlockCommandsAreBoundedAndLookupShortCircuits(t *testi
 	require.NoError(t, err)
 	require.Equal(t, keys[cyberSessionRedisCommandMaxKeys+3], matched)
 	require.Equal(t, []int{cyberSessionRedisCommandMaxKeys, cyberSessionRedisCommandMaxKeys}, hook.mgetKeyCounts)
+}
+
+// 使用同一个 API Key、会话和来源，验证较短的提示词屏蔽到期不会清空网络安全屏蔽。
+func TestGatewayCacheInvalidPromptBlockExpiresIndependently(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	store := NewGatewayCache(client).(service.CyberSessionBlockStore)
+	ctx := context.Background()
+	require.NoError(t, store.SetCyberSessionBlocked(ctx, service.CyberSessionBlock{
+		APIKeyID: 7, ScopeKey: "scope", Keys: []string{"one"}, TranscriptLengths: []int{3},
+	}, time.Hour))
+	require.NoError(t, store.SetCyberSessionBlocked(ctx, service.CyberSessionBlock{
+		APIKeyID: 7, ScopeKey: "invalid_prompt:scope", Keys: []string{"invalid_prompt:one"}, TranscriptLengths: []int{5},
+	}, time.Minute))
+	lengths, err := store.CyberSessionTranscriptLengths(ctx, 7, "invalid_prompt:scope")
+	require.NoError(t, err)
+	require.Equal(t, []int{5}, lengths)
+	server.FastForward(time.Minute)
+	matched, err := store.FindCyberSessionBlocked(ctx, []string{"invalid_prompt:one", "one"})
+	require.NoError(t, err)
+	require.Equal(t, "one", matched)
+	lengths, err = store.CyberSessionTranscriptLengths(ctx, 7, "scope")
+	require.NoError(t, err)
+	require.Equal(t, []int{3}, lengths)
+	lengths, err = store.CyberSessionTranscriptLengths(ctx, 7, "invalid_prompt:scope")
+	require.NoError(t, err)
+	require.Empty(t, lengths)
 }

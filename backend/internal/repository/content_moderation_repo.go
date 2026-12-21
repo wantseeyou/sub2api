@@ -192,11 +192,11 @@ LIMIT $`+fmt.Sprint(len(queryArgs)-1)+` OFFSET $`+fmt.Sprint(len(queryArgs)),
 	return items, paginationResultFromTotal(total, params), nil
 }
 
-func (r *contentModerationRepository) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool) (int, error) {
+func (r *contentModerationRepository) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, exclude service.ContentModerationBanExclusions) (int, error) {
 	if userID <= 0 {
 		return 0, nil
 	}
-	// SQL 中的 'cyber_policy' 字面量须与 service.ContentModerationActionCyberPolicy 保持一致。
+	// 单次按用户和时间窗口统计，两个排除开关独立作用于历史记录。
 	// 'cyber_log_only' matches service.ContentModerationModeCyberLogOnly; these
 	// events remain evidence but never become penalties after allowlist removal.
 	var count int
@@ -214,9 +214,10 @@ WHERE user_id = $1
   AND mode <> 'cyber_log_only'
   AND mode <> 'risk_control_log_only'
   AND ($3::bool IS FALSE OR action <> 'cyber_policy')
+  AND ($4::bool IS FALSE OR action <> 'invalid_prompt')
   AND created_at >= $2
   AND created_at > COALESCE((SELECT at FROM last_auto_ban), '-infinity'::timestamptz)
-`, userID, since, excludeCyberPolicy).Scan(&count)
+`, userID, since, exclude.CyberPolicy, exclude.InvalidPrompt).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count user content moderation flagged logs: %w", err)
 	}
@@ -280,9 +281,8 @@ func buildContentModerationLogWhere(filter service.ContentModerationLogFilter) (
 	case "pass", "allow":
 		where = append(where, "l.flagged = FALSE AND l.error = ''")
 	case "error":
-		// image_safety keeps the upstream rejection in error; it is a hit, not an
-		// audit failure. Literal must match service.ContentModerationActionImageSafety.
-		where = append(where, "l.error <> '' AND l.action <> 'image_safety'")
+		// 这些上游拒绝的 error 保存的是命中证据，不是审计服务故障。
+		where = append(where, "l.error <> '' AND l.action <> 'image_safety' AND l.action <> 'invalid_prompt'")
 	}
 	if filter.GroupID != nil {
 		add("l.group_id = $%d", *filter.GroupID)

@@ -849,3 +849,19 @@ func TestShouldStopOpenAIOAuth429Failover_TracksOneGrokFollowupAttempt(t *testin
 	require.False(t, svc.ShouldStopOpenAIOAuth429Failover(account, http.StatusTooManyRequests, 0, &state))
 	require.False(t, svc.ShouldStopOpenAIOAuth429Failover(apiKeyAccount, http.StatusTooManyRequests, 2, &state))
 }
+
+// 明确的使用政策拒绝不是账号故障，即使自定义 400 规则匹配也不应触发冷却或换号。
+func TestInvalidPromptPolicyDoesNotDisableAccount(t *testing.T) {
+	repo := &errorPolicyRepoStub{}
+	gateway := &OpenAIGatewayService{cfg: &config.Config{}, rateLimitService: NewRateLimitService(repo, nil, &config.Config{}, nil, nil)}
+	account := &Account{ID: 46, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Credentials: map[string]any{
+		"temp_unschedulable_enabled": true,
+		"temp_unschedulable_rules":   []any{map[string]any{"error_code": float64(400), "keywords": []any{"usage policy"}, "duration_minutes": float64(30)}},
+	}}
+	body := []byte(`{"error":{"code":"invalid_prompt","message":"` + promptFlagReason + `"}}`)
+	require.NotEmpty(t, matchTempUnschedulableRules(account, http.StatusBadRequest, body))
+	require.False(t, gateway.shouldFailoverOpenAIUpstreamResponse(account, http.StatusBadRequest, promptFlagReason, body))
+	require.False(t, gateway.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusBadRequest, nil, body, "gpt-5"))
+	require.Zero(t, repo.tempCalls)
+	require.Empty(t, repo.modelRateLimitCalls)
+}

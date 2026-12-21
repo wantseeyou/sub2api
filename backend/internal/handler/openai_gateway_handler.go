@@ -56,8 +56,9 @@ type OpenAIGatewayHandler struct {
 }
 
 type openAIWSTurnChannelMappingSnapshot struct {
-	turn    int
-	mapping service.ChannelMappingResult
+	requestedModel string // 该轮客户端模型，桥接请求失败没有 result 时仍能按正确的模型范围审计。
+	turn           int
+	mapping        service.ChannelMappingResult
 }
 
 func advanceOpenAIWSCyberBlockState(blocked, pending, marked bool, turnErr error) (bool, bool) {
@@ -1055,6 +1056,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		if h.handleForwardRequestBodyMemoryOverload(c, err, streamStarted) {
 			return
 		}
+		h.recordInvalidPromptIfMarked(c, apiKey, account, reqModel, sessionHashBody)
 		if service.GetOpsCyberPolicy(c) != nil {
 			h.recordCyberPolicyIfMarked(c, apiKey, account, subscription, reqModel, err != nil && result == nil, sessionHashBody, clientRequestedUsageFields(c, attemptPolicy.Mapping, reqModel, ""), getRequestPayloadHash())
 		}
@@ -1731,6 +1733,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 			}
 			return h.gatewayService.ForwardAsAnthropic(forwardCtx, c, account, forwardBody, promptCacheKey, defaultMappedModel)
 		}()
+		h.recordInvalidPromptIfMarked(c, apiKey, account, reqModel, body)
 		var cyberBlockBodyMsg []byte
 		if service.GetOpsCyberPolicy(c) != nil {
 			cyberBlockBodyMsg = body
@@ -3212,10 +3215,42 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	// The first response.create frame is available here, so explicit IDs are
 	// checked directly and body-derived sessions use the coarse scope gate.
 	if cyberBlockKey := h.findBlockedCyberSessionForAPIKey(c, apiKey, firstMessage); cyberBlockKey != "" {
-		writeCyberSessionBlockedWSError(c.Request.Context(), wsConn)
-		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "session blocked by cyber-security policy")
+		writeCyberSessionBlockedWSError(c.Request.Context(), wsConn, cyberBlockKey)
+		reason := "session blocked by cyber-security policy"
+		if service.IsInvalidPromptSessionBlock(cyberBlockKey) {
+			reason = "session blocked by prompt policy"
+		}
+		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, reason)
 		h.enqueueCyberSessionBlockedOpsEntry(c, apiKey, reqModel, cyberBlockKey)
 		return
+	}
+	// 透传读写回调可能交错，下一轮要检查连接上的独立过期时间，不能永久封住该连接。
+	var invalidPromptBlockedUntil atomic.Pointer[time.Time]
+	// 后续帧可能省略首帧的会话 ID，读写屏蔽键时必须使用同一标识。
+	promptTurnBody := func(turn int, body []byte) []byte {
+		if turn == 1 {
+			return body
+		}
+		if enabled, _ := h.gatewayService.InvalidPromptSessionBlockRuntime(ctx); enabled && service.CyberSessionExplicitBlockKey(apiKey.ID, c, body) == "" &&
+			service.CyberSessionExplicitBlockKey(apiKey.ID, c, firstMessage) != "" {
+			return firstMessage
+		}
+		return body
+	}
+	// 仅 BeforeRequest 复核其他连接新增的屏蔽；BeforeTurn 只查连接状态，避免重复读 Redis。
+	checkPromptBlock := func(turn int, payload []byte) error {
+		until := invalidPromptBlockedUntil.Load()
+		local := until != nil && time.Now().Before(*until)
+		if !local && (turn == 1 || payload == nil) {
+			return nil
+		}
+		if enabled, _ := h.gatewayService.InvalidPromptSessionBlockRuntime(ctx); !enabled || h.cyberPolicyLogOnly(c, apiKey) {
+			return nil
+		}
+		if local || h.gatewayService.InvalidPromptTurnBlocked(ctx, apiKey.ID, c, promptTurnBody(turn, payload), ip.GetClientIP(c), c.GetHeader("User-Agent")) {
+			return service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, invalidPromptSessionBlockedMsg, nil)
+		}
+		return nil
 	}
 	cyberBlockedThisConn := false
 	cyberBlockPendingAfterFailover := false
@@ -3633,7 +3668,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		// Passthrough rejects overlapping response.create frames, so one immutable
 		// turn-tagged slot preserves the exact mapping used for the in-flight request.
 		var turnChannelMapping atomic.Pointer[openAIWSTurnChannelMappingSnapshot]
-		turnChannelMapping.Store(&openAIWSTurnChannelMappingSnapshot{turn: 1, mapping: channelMappingWS})
+		turnChannelMapping.Store(&openAIWSTurnChannelMappingSnapshot{turn: 1, requestedModel: reqModel, mapping: channelMappingWS})
 		// turn 级定价：首轮回退到 TurnStarted 的所属 turn 时刻；后续 turn 由
 		// BeforeTurn 重新冻结 pricingAt 并按最新门复核当前账号。
 		var turnPricing openAIWSTurnPricing
@@ -3659,7 +3694,10 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				setCyberTurnBody(turn, payload)
 				// 连接级 cyber session gate 也在 BeforeRequest 先执行，使 native 与
 				// passthrough ingress 都能在 BeforeTurn 及上游写入前无副作用地拒绝。
-				// BeforeTurn 中保留同一检查作为防御式兜底。
+				// BeforeTurn 中保留连接内检查作为防御式兜底。
+				if err := checkPromptBlock(turn, payload); err != nil {
+					return err
+				}
 				if cyberBlockedThisConn && !h.cyberPolicyLogOnly(c, apiKey) {
 					return service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, cyberSessionBlockedClientMsg, nil)
 				}
@@ -3728,11 +3766,14 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				} else if turn > 1 && !mappedModelUnchanged && !account.IsModelSupported(model) && !account.IsModelSupported(mapping.MappedModel) {
 					return "", newOpenAIWSUnsupportedModelSwitchError(mapping.MappedModel)
 				}
-				turnChannelMapping.Store(&openAIWSTurnChannelMappingSnapshot{turn: turn, mapping: mapping})
+				turnChannelMapping.Store(&openAIWSTurnChannelMappingSnapshot{turn: turn, requestedModel: model, mapping: mapping})
 				return mapping.MappedModel, nil
 			},
 			BeforeTurn: func(turn int) error {
 				// turn==1 的会话屏蔽已由握手层检查覆盖；连接内 flag 只拦截后续 turn。
+				if err := checkPromptBlock(turn, nil); err != nil {
+					return err
+				}
 				if cyberBlockedThisConn && !h.cyberPolicyLogOnly(c, apiKey) {
 					return service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, cyberSessionBlockedClientMsg, nil)
 				}
@@ -3803,9 +3844,13 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				if result != nil {
 					turnUpstreamModel = strings.TrimSpace(result.UpstreamModel)
 				}
+				promptAuditModel := turnRequestedModel
 				var turnMapping service.ChannelMappingResult
 				if snapshot := turnChannelMapping.Load(); snapshot != nil && snapshot.turn == turn {
 					turnMapping = snapshot.mapping
+					if snapshot.requestedModel != "" {
+						promptAuditModel = snapshot.requestedModel
+					}
 				} else {
 					turnMapping, _ = h.gatewayService.ResolveChannelMappingAndRestrict(ctx, apiKey.GroupID, turnRequestedModel)
 				}
@@ -3813,6 +3858,10 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					turnUpstreamModel = turnRequestedModel
 				}
 				turnUsageFields := turnMapping.ToUsageFields(turnRequestedModel, turnUpstreamModel)
+				if ttl := h.recordInvalidPromptIfMarked(c, apiKey, account, promptAuditModel, promptTurnBody(turn, cyberBlockBody)); ttl > 0 {
+					until := time.Now().Add(ttl)
+					invalidPromptBlockedUntil.Store(&until)
+				}
 				cyberMarked := service.GetOpsCyberPolicy(c) != nil
 				h.recordCyberPolicyIfMarked(c, apiKey, account, subscription, turnRequestedModel, turnErr != nil, cyberBlockBody, turnUsageFields, requestPayloadHash)
 				cyberBlockedThisConn, cyberBlockPendingAfterFailover = advanceOpenAIWSCyberBlockState(
@@ -4887,26 +4936,26 @@ func writePreviousResponseNotFoundWSError(ctx context.Context, conn *coderws.Con
 	_ = conn.Write(writeCtx, coderws.MessageText, payload)
 }
 
-// writeCyberSessionBlockedWSError sends an error frame telling the client this
-// session is blocked by the cyber session block (F5a) before closing.
-func writeCyberSessionBlockedWSError(ctx context.Context, conn *coderws.Conn) {
+// 握手命中会话屏蔽时先向客户端发送对应策略的错误帧，再关闭 WS。
+func writeCyberSessionBlockedWSError(ctx context.Context, conn *coderws.Conn, key string) {
 	if conn == nil {
 		return
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	code, message := sessionBlockClientError(key)
+	eventID := "evt_cyber_session_blocked"
+	if service.IsInvalidPromptSessionBlock(key) {
+		eventID = "evt_invalid_prompt_session_blocked"
+	}
 	payload, err := json.Marshal(gin.H{
-		"event_id": "evt_cyber_session_blocked",
-		"type":     "error",
-		"error": gin.H{
-			"type":    "permission_error",
-			"code":    "session_blocked_by_cyber_policy",
-			"message": cyberSessionBlockedClientMsg,
-		},
+		"event_id": eventID, "type": "error",
+		"error": gin.H{"type": "permission_error", "code": code, "message": message},
 	})
 	if err != nil {
-		payload = []byte(`{"event_id":"evt_cyber_session_blocked","type":"error","error":{"type":"permission_error","code":"session_blocked_by_cyber_policy","message":"This session is blocked by cyber-security policy, please start a new session"}}`)
+		logger.LegacyPrintf("handler.openai_gateway", "encode session rejection: %v", err)
+		return
 	}
 	writeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -4986,11 +5035,16 @@ func buildCyberPolicyOpsErrorEntry(meta cyberPolicyOpsErrorMeta, mark *service.C
 const cyberSessionBlockedClientMsg = "该会话已被网络安全策略屏蔽，请开启新会话 / This session is blocked by cyber-security policy, please start a new session"
 
 // buildCyberSessionBlockedOpsEntry builds the ops_error_logs entry for a request
-// rejected locally by the cyber session block (F5a). Distinct error_type from
+// rejected locally by a session block. Distinct error_type from
 // upstream `cyber_policy`; never feeds moderation logs / violation counting
 // (the request never reached upstream — see spec).
 func buildCyberSessionBlockedOpsEntry(meta cyberPolicyOpsErrorMeta) *service.OpsInsertErrorLogInput {
 	rt := int16(service.RequestTypeCyberBlocked)
+	errorType := "cyber_policy_session_blocked"
+	if service.IsInvalidPromptSessionBlock(meta.SessionBlockKey) {
+		errorType = "invalid_prompt_session_blocked"
+		rt = int16(service.RequestTypeFromLegacy(meta.Stream, false))
+	}
 	entry := &service.OpsInsertErrorLogInput{
 		RequestID:         meta.RequestID,
 		ClientRequestID:   meta.ClientRequestID,
@@ -5003,11 +5057,11 @@ func buildCyberSessionBlockedOpsEntry(meta cyberPolicyOpsErrorMeta) *service.Ops
 		UserAgent:         meta.UserAgent,
 		APIKeyPrefix:      meta.APIKeyPrefix,
 		ErrorPhase:        "request",
-		ErrorType:         "cyber_policy_session_blocked",
+		ErrorType:         errorType,
 		Severity:          "P3",
 		StatusCode:        http.StatusForbidden,
 		IsBusinessLimited: true,
-		ErrorMessage:      "cyber_policy_session_blocked: request rejected locally by session block",
+		ErrorMessage:      errorType + ": request rejected locally by session block",
 		ErrorSource:       "gateway_local",
 		ErrorOwner:        "platform",
 		CreatedAt:         meta.CreatedAt,
@@ -5047,20 +5101,17 @@ func (h *OpenAIGatewayHandler) rejectIfCyberSessionBlocked(c *gin.Context, apiKe
 	if h == nil || h.gatewayService == nil || apiKey == nil {
 		return false
 	}
-	// 开关默认关：先走 ~ns 级缓存开关检查，再付出 key 派生(gjson+sha256)成本。
-	if enabled, _ := h.gatewayService.CyberSessionBlockRuntime(c.Request.Context()); !enabled {
-		return false
-	}
 	key := h.findBlockedCyberSessionForAPIKey(c, apiKey, body)
 	if key == "" {
 		return false
 	}
+	code, message := sessionBlockClientError(key)
 	// body-signal compact 心跳可能已把响应头提交为 200（cyber 检查在用户槽位
 	// 长等待之后执行）：以 response.failed 终止事件回传；未提交时停拍后照常
 	// 写 JSON（#3887）。
 	if service.StopOpenAICompactSSEKeepaliveCommitted(c) {
-		service.MarkOpsStreamError(c, "permission_error", cyberSessionBlockedClientMsg, http.StatusForbidden)
-		if writeResponsesFailedSSE(c, "permission_error", "", cyberSessionBlockedClientMsg) {
+		service.MarkOpsStreamError(c, "permission_error", message, http.StatusForbidden)
+		if writeResponsesFailedSSE(c, "permission_error", "", message) {
 			h.enqueueCyberSessionBlockedOpsEntry(c, apiKey, model, key)
 			return true
 		}
@@ -5069,13 +5120,13 @@ func (h *OpenAIGatewayHandler) rejectIfCyberSessionBlocked(c *gin.Context, apiKe
 	case cyberBlockFormatAnthropic:
 		c.JSON(http.StatusForbidden, gin.H{"type": "error", "error": gin.H{
 			"type":    "permission_error",
-			"message": cyberSessionBlockedClientMsg,
+			"message": message,
 		}})
 	default: // cyberBlockFormatResponses 与 cyberBlockFormatChat：同构的 OpenAI error envelope
 		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{
 			"type":    "permission_error",
-			"code":    "session_blocked_by_cyber_policy",
-			"message": cyberSessionBlockedClientMsg,
+			"code":    code,
+			"message": message,
 		}})
 	}
 	h.enqueueCyberSessionBlockedOpsEntry(c, apiKey, model, key)

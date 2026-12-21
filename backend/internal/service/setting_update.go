@@ -454,6 +454,10 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	updates[SettingKeyRiskControlEnabled] = strconv.FormatBool(settings.RiskControlEnabled)
 
 	// cyber 会话屏蔽开关 + TTL
+	updates[SettingKeyInvalidPromptSessionBlockEnabled] = strconv.FormatBool(settings.InvalidPromptSessionBlockEnabled)
+	if settings.InvalidPromptSessionBlockTTLSeconds > 0 {
+		updates[SettingKeyInvalidPromptSessionBlockTTLSeconds] = strconv.Itoa(settings.InvalidPromptSessionBlockTTLSeconds)
+	}
 	updates[SettingKeyCyberSessionBlockEnabled] = strconv.FormatBool(settings.CyberSessionBlockEnabled)
 	if _, err := ParseCyberPolicyUserAllowlist(settings.CyberPolicyUserAllowlist); err != nil {
 		return nil, err

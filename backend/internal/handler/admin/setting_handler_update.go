@@ -383,6 +383,9 @@ type UpdateSettingsRequest struct {
 	CyberPolicyUserAllowlist    *string `json:"cyber_policy_user_allowlist"`
 	CyberSessionBlockTTLSeconds *int    `json:"cyber_session_block_ttl_seconds"`
 
+	InvalidPromptSessionBlockEnabled    *bool `json:"invalid_prompt_session_block_enabled"`     // 是否在上游提示词安全拒绝后屏蔽本会话。
+	InvalidPromptSessionBlockTTLSeconds *int  `json:"invalid_prompt_session_block_ttl_seconds"` // 屏蔽时长（秒），独立于 cyber_policy。
+
 	// OpenAI fast/flex policy (optional, only updated when provided)
 	OpenAIFastPolicySettings *dto.OpenAIFastPolicySettings `json:"openai_fast_policy_settings,omitempty"`
 
@@ -1531,6 +1534,11 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		}
 	}
 
+	if ttl := req.InvalidPromptSessionBlockTTLSeconds; ttl != nil && (*ttl <= 0 || int64(*ttl) > service.MaxSessionBlockTTLSeconds) {
+		response.BadRequest(c, "invalid_prompt_session_block_ttl_seconds must be positive and fit in time.Duration")
+		return
+	}
+
 	// cyber 会话屏蔽 TTL 校验：提供时必须 > 0
 	if req.CyberSessionBlockTTLSeconds != nil && *req.CyberSessionBlockTTLSeconds <= 0 {
 		response.BadRequest(c, "cyber_session_block_ttl_seconds must be > 0")
@@ -2087,6 +2095,9 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.CyberPolicyUserAllowlist
 		}(),
+		InvalidPromptSessionBlockEnabled:    boolValueOrDefault(req.InvalidPromptSessionBlockEnabled, previousSettings.InvalidPromptSessionBlockEnabled),
+		InvalidPromptSessionBlockTTLSeconds: intValueOrDefault(req.InvalidPromptSessionBlockTTLSeconds, previousSettings.InvalidPromptSessionBlockTTLSeconds),
+
 		CyberSessionBlockEnabled: func() bool {
 			if req.CyberSessionBlockEnabled != nil {
 				return *req.CyberSessionBlockEnabled
@@ -2528,6 +2539,9 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		AccountSchedulingThresholds: updatedSettings.AccountSchedulingThresholds,
 		OpenAIQuotaAutomation:       updatedSettings.OpenAIQuotaAutomation,
 		AllowUserViewErrorRequests:  updatedSettings.AllowUserViewErrorRequests,
+
+		InvalidPromptSessionBlockEnabled:    updatedSettings.InvalidPromptSessionBlockEnabled,
+		InvalidPromptSessionBlockTTLSeconds: updatedSettings.InvalidPromptSessionBlockTTLSeconds,
 	}
 	if fastPolicy, err := h.settingService.GetOpenAIFastPolicySettings(c.Request.Context()); err != nil {
 		slog.Error("openai_fast_policy_settings_get_failed", "error", err)

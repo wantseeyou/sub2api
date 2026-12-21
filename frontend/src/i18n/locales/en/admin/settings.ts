@@ -122,6 +122,9 @@ export default {
           cyberSessionBlockHint: 'When enabled, sessions hit by upstream cyber_policy are blocked locally for the TTL and no longer forwarded. Only the offending session is blocked; other sessions on the same key are unaffected.',
           riskControlUserAllowlist: 'Risk control allowlist',
           riskControlUserAllowlistHint: 'Enter any email keyword to search for matching users. Allowlisted users will not trigger account bans or local blocking, but upstream restrictions still apply. This feature is typically used for trusted downstream relays.',
+          invalidPromptSessionBlock: 'Auto-block invalid_prompt sessions',
+          invalidPromptSessionBlockHint: 'After an upstream usage policy rejection, block further requests in that session for the specified duration. Ordinary input errors do not trigger a block.',
+          invalidPromptTTLInvalid: 'Enter a positive whole number of seconds for the prompt policy block.',
           cyberSessionBlockTTL: 'Block TTL (seconds)',
         },
         affiliate: {

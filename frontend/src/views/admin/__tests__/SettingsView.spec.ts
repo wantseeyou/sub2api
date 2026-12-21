@@ -727,6 +727,33 @@ describe("admin SettingsView payment visible method controls", () => {
     adminSettingsFetch.mockResolvedValue(undefined);
   });
 
+  it("saves the prompt session block and its own positive TTL without changing cyber", async () => {
+    getSettings.mockResolvedValue({ ...baseSettingsResponse, cyber_session_block_ttl_seconds: 120 });
+    const wrapper = mountView();
+    await flushPromises();
+    const toggle = wrapper.get<HTMLInputElement>('[data-testid="invalid-prompt-session-block"]');
+    expect(toggle.element.checked).toBe(false);
+    expect(wrapper.find("#invalid-prompt-block-ttl").exists()).toBe(false);
+    await toggle.setValue(true);
+    const ttl = wrapper.get<HTMLInputElement>("#invalid-prompt-block-ttl");
+    expect(ttl.element.value).toBe("3600");
+    await ttl.setValue("0");
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(showError).toHaveBeenCalledWith("admin.settings.features.riskControl.invalidPromptTTLInvalid");
+    expect(updateSettings).not.toHaveBeenCalled();
+    await ttl.setValue("900");
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+      invalid_prompt_session_block_enabled: true,
+      invalid_prompt_session_block_ttl_seconds: 900,
+      cyber_session_block_enabled: false,
+      cyber_session_block_ttl_seconds: 120,
+    }));
+    wrapper.unmount();
+  });
+
   it("loads and saves the open button visibility for each custom menu", async () => {
     const menuItems = [
       { id: "docs", label: "Docs", url: "https://example.com/docs", icon_svg: "", visibility: "user", sort_order: 0 },

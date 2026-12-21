@@ -1249,7 +1249,7 @@ func (r *videoRouteModerationRepo) CreateLog(context.Context, *service.ContentMo
 	return nil
 }
 
-func (r *videoRouteModerationRepo) CountFlaggedByUserSince(context.Context, int64, time.Time, bool) (int, error) {
+func (r *videoRouteModerationRepo) CountFlaggedByUserSince(context.Context, int64, time.Time, service.ContentModerationBanExclusions) (int, error) {
 	return 0, nil
 }
 

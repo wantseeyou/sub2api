@@ -182,6 +182,9 @@ type SystemSettings struct {
 	DefaultUserRPMLimit          int
 	DefaultSubscriptions         []DefaultSubscriptionSetting
 
+	InvalidPromptSessionBlockEnabled    bool // 是否在上游提示词安全拒绝后屏蔽本会话。
+	InvalidPromptSessionBlockTTLSeconds int  // 屏蔽时长（秒），独立于 cyber_policy。
+
 	// Model fallback configuration
 	EnableModelFallback      bool   `json:"enable_model_fallback"`
 	FallbackModelAnthropic   string `json:"fallback_model_anthropic"`
