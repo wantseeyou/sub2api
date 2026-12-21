@@ -203,3 +203,25 @@ func TestUpdateSettingsSubscriptionEnabledIsWritableAndKeptWhenOmitted(t *testin
 	require.Equal(t, "false", repo.values[service.SettingKeySubscriptionEnabled],
 		"a payload without subscription_enabled must not flip the stored value back to true")
 }
+
+// 新开关独立保存；旧客户端缺省字段不能清掉已配置的屏蔽时间，非法时长也不能生效。
+func TestUpdateSettingsInvalidPromptSessionBlock(t *testing.T) {
+	h, repo := newStepUpSwitchTestHandler(t, map[string]string{service.SettingKeyCyberSessionBlockEnabled: "true", service.SettingKeyCyberSessionBlockTTLSeconds: "120"})
+	rec := doUpdateSettings(t, h, map[string]any{"risk_control_enabled": true}, nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"invalid_prompt_session_block_enabled":false`)
+	require.Contains(t, rec.Body.String(), `"invalid_prompt_session_block_ttl_seconds":3600`)
+	rec = doUpdateSettings(t, h, map[string]any{"invalid_prompt_session_block_enabled": true, "invalid_prompt_session_block_ttl_seconds": 900}, nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"invalid_prompt_session_block_enabled":true`)
+	require.Equal(t, "120", repo.values[service.SettingKeyCyberSessionBlockTTLSeconds])
+	rec = doUpdateSettings(t, h, map[string]any{"cyber_session_block_enabled": false}, nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "true", repo.values[service.SettingKeyInvalidPromptSessionBlockEnabled])
+	require.Equal(t, "900", repo.values[service.SettingKeyInvalidPromptSessionBlockTTLSeconds])
+	for _, ttl := range []int64{-1, 0, service.MaxSessionBlockTTLSeconds + 1} {
+		rec = doUpdateSettings(t, h, map[string]any{"invalid_prompt_session_block_ttl_seconds": ttl}, nil)
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.Equal(t, "900", repo.values[service.SettingKeyInvalidPromptSessionBlockTTLSeconds])
+	}
+}

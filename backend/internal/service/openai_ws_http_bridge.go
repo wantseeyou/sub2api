@@ -951,6 +951,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			// Some upstreams emit a recoverable bare error before the authoritative
 			// successful terminal. Do not replace that terminal with a synthetic
 			// failure or retain side effects from the superseded error.
+			TakeInvalidPromptRejection(c) // 与 HTTP 流一致，已恢复的错误不计次。
 			bareErrorPending = false
 			bareErrorPayload = nil
 			bareErrorMessage = ""

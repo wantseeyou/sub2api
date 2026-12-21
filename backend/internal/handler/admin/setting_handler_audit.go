@@ -631,6 +631,12 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if before.CyberPolicyUserAllowlist != after.CyberPolicyUserAllowlist {
 		changed = append(changed, "cyber_policy_user_allowlist")
 	}
+	if before.InvalidPromptSessionBlockEnabled != after.InvalidPromptSessionBlockEnabled {
+		changed = append(changed, "invalid_prompt_session_block_enabled")
+	}
+	if before.InvalidPromptSessionBlockTTLSeconds != after.InvalidPromptSessionBlockTTLSeconds {
+		changed = append(changed, "invalid_prompt_session_block_ttl_seconds")
+	}
 	if before.CyberSessionBlockEnabled != after.CyberSessionBlockEnabled {
 		changed = append(changed, "cyber_session_block_enabled")
 	}

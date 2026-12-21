@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -156,6 +157,10 @@ func detectOpenAICyberPolicy(payload []byte) (bool, string, string) {
 }
 
 func markOpenAICyberPolicyEvent(c *gin.Context, payload []byte, upstreamStatus int, usage *OpenAIUsage) bool {
+	// WS 入口共用终态错误处理，但只有 cyber_policy 才走原来的计费和连接处理。
+	if upstreamStatus == http.StatusOK || upstreamStatus == http.StatusBadRequest {
+		markOpenAIInvalidPrompt(c, payload)
+	}
 	hit, code, message := detectOpenAICyberPolicy(payload)
 	if !hit {
 		return false

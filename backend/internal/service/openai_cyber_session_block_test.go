@@ -151,8 +151,7 @@ func (f *fakeCyberBlockStore) FindCyberSessionBlocked(_ context.Context, keys []
 }
 
 // fakeSettingRepo is a minimal SettingRepository stub for unit tests.
-// Only GetValue is exercised by GetCyberSessionBlockRuntime; all other methods
-// panic so accidental calls are caught immediately.
+// 会话策略按批读取键值；其他未使用的存储操作仍应触发测试失败。
 type fakeSettingRepo struct {
 	vals map[string]string
 }
@@ -170,8 +169,14 @@ func (r *fakeSettingRepo) Get(_ context.Context, _ string) (*Setting, error) {
 func (r *fakeSettingRepo) Set(_ context.Context, _, _ string) error {
 	panic("fakeSettingRepo.Set not implemented")
 }
-func (r *fakeSettingRepo) GetMultiple(_ context.Context, _ []string) (map[string]string, error) {
-	panic("fakeSettingRepo.GetMultiple not implemented")
+func (r *fakeSettingRepo) GetMultiple(_ context.Context, keys []string) (map[string]string, error) {
+	out := make(map[string]string)
+	for _, k := range keys {
+		if v, ok := r.vals[k]; ok {
+			out[k] = v
+		}
+	}
+	return out, nil
 }
 func (r *fakeSettingRepo) SetMultiple(_ context.Context, _ map[string]string) error {
 	panic("fakeSettingRepo.SetMultiple not implemented")

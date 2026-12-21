@@ -178,6 +178,9 @@ type ContentModerationConfig struct {
 	// 当次不判定封号，且历史 cyber 行在 CountFlaggedByUserSince 中被排除。
 	// 默认 false（计入，与历史行为一致；旧配置 JSON 无此字段时反序列化为 false）。
 	CyberPolicyExcludeFromBanCount bool `json:"cyber_policy_exclude_from_ban_count"`
+
+	// 上游提示词安全拒绝是否排除出当次及历史封号计数。
+	InvalidPromptExcludeFromBanCount bool `json:"invalid_prompt_exclude_from_ban_count"`
 }
 
 type ContentModerationConfigView struct {
@@ -217,6 +220,9 @@ type ContentModerationConfigView struct {
 	KeywordBlockingMode            string                                  `json:"keyword_blocking_mode"`
 	ModelFilter                    ContentModerationModelFilter            `json:"model_filter"`
 	CyberPolicyExcludeFromBanCount bool                                    `json:"cyber_policy_exclude_from_ban_count"`
+
+	// 上游提示词安全拒绝是否排除出当次及历史封号计数。
+	InvalidPromptExcludeFromBanCount bool `json:"invalid_prompt_exclude_from_ban_count"`
 }
 
 type ContentModerationAPIKeyStatus struct {
@@ -315,6 +321,9 @@ type UpdateContentModerationConfigInput struct {
 	KeywordBlockingMode            *string                       `json:"keyword_blocking_mode"`
 	ModelFilter                    *ContentModerationModelFilter `json:"model_filter"`
 	CyberPolicyExcludeFromBanCount *bool                         `json:"cyber_policy_exclude_from_ban_count"`
+
+	// 上游提示词安全拒绝是否排除出当次及历史封号计数。
+	InvalidPromptExcludeFromBanCount *bool `json:"invalid_prompt_exclude_from_ban_count"`
 }
 
 type ContentModerationModelFilter struct {
@@ -490,12 +499,17 @@ type ContentModerationClearHashesResult struct {
 	Deleted int64 `json:"deleted"`
 }
 
+// ContentModerationBanExclusions 决定本次查询应从违规统计窗口内排除哪些上游拒绝。
+type ContentModerationBanExclusions struct {
+	CyberPolicy   bool // 排除网络安全策略事件。
+	InvalidPrompt bool // 排除提示词安全拒绝事件。
+}
+
 type ContentModerationRepository interface {
 	CreateLog(ctx context.Context, log *ContentModerationLog) error
 	ListLogs(ctx context.Context, filter ContentModerationLogFilter) ([]ContentModerationLog, *pagination.PaginationResult, error)
-	// CountFlaggedByUserSince 统计窗口内计入封号的违规次数（排除 hash_block；
-	// excludeCyberPolicy 为 true 时额外排除 cyber_policy 行）。
-	CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool) (int, error)
+	// CountFlaggedByUserSince 统计用户自指定时间及上次封号后可计次的命中，排除哈希拦截、仅留证和指定的上游事件。
+	CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, exclude ContentModerationBanExclusions) (int, error)
 	CleanupExpiredLogs(ctx context.Context, hitBefore time.Time, nonHitBefore time.Time) (*ContentModerationCleanupResult, error)
 	// UpdateLogEmailSent 回写邮件发送结果（F7：CreateLog 先行后补 EmailSent）。
 	UpdateLogEmailSent(ctx context.Context, id int64, sent bool) error
@@ -770,6 +784,9 @@ func (s *ContentModerationService) UpdateConfig(ctx context.Context, input Updat
 	}
 	if input.CyberPolicyExcludeFromBanCount != nil {
 		cfg.CyberPolicyExcludeFromBanCount = *input.CyberPolicyExcludeFromBanCount
+	}
+	if input.InvalidPromptExcludeFromBanCount != nil {
+		cfg.InvalidPromptExcludeFromBanCount = *input.InvalidPromptExcludeFromBanCount
 	}
 	// Legacy flat updates target the selected engine; explicit profiles preserve both drafts.
 	if err := s.updateEngineProfile(ctx, cfg, cfg.Engine, UpdateContentModerationEngineInput{
@@ -2276,7 +2293,9 @@ func (s *ContentModerationService) applyFlaggedAccountSideEffects(ctx context.Co
 	count := 1
 	if s.repo != nil && cfg.ViolationWindowHours > 0 {
 		since := time.Now().Add(-time.Duration(cfg.ViolationWindowHours) * time.Hour)
-		if n, err := s.repo.CountFlaggedByUserSince(ctx, *log.UserID, since, cfg.CyberPolicyExcludeFromBanCount); err == nil {
+		if n, err := s.repo.CountFlaggedByUserSince(ctx, *log.UserID, since, ContentModerationBanExclusions{
+			CyberPolicy: cfg.CyberPolicyExcludeFromBanCount, InvalidPrompt: cfg.InvalidPromptExcludeFromBanCount,
+		}); err == nil {
 			count = n + 1
 		}
 	}
@@ -2469,6 +2488,8 @@ func defaultContentModerationConfig() *ContentModerationConfig {
 			Models: []string{},
 		},
 		CyberPolicyExcludeFromBanCount: false,
+		// 旧配置没有该字段，新增的上游拒绝默认只留证，避免升级后触发封号。
+		InvalidPromptExcludeFromBanCount: true,
 	}
 }
 
@@ -2830,6 +2851,8 @@ func (s *ContentModerationService) configView(cfg *ContentModerationConfig) *Con
 		KeywordBlockingMode:            cfg.KeywordBlockingMode,
 		ModelFilter:                    cloneContentModerationModelFilter(cfg.ModelFilter),
 		CyberPolicyExcludeFromBanCount: cfg.CyberPolicyExcludeFromBanCount,
+
+		InvalidPromptExcludeFromBanCount: cfg.InvalidPromptExcludeFromBanCount,
 	}
 }
 
@@ -3453,7 +3476,7 @@ func (s *ContentModerationService) RecordCyberPolicyEvent(ctx context.Context, i
 		CreatedAt:       time.Now(),
 	}
 	// 开关开时 cyber_policy 不参与封号计数：当次不判定（此处跳过），
-	// 历史行由 CountFlaggedByUserSince 的 excludeCyberPolicy 排除。
+	// 历史行由 CountFlaggedByUserSince 按同一开关排除。
 	autoBanned := false
 	if in.LogOnly {
 		log.Mode = ContentModerationModeCyberLogOnly

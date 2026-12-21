@@ -7526,6 +7526,37 @@
                 class="input"
               />
             </div>
+
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t('admin.settings.features.riskControl.invalidPromptSessionBlock') }}
+                </label>
+                <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{ t('admin.settings.features.riskControl.invalidPromptSessionBlockHint') }}
+                </p>
+              </div>
+              <Toggle
+                v-model="form.invalid_prompt_session_block_enabled"
+                :aria-label="t('admin.settings.features.riskControl.invalidPromptSessionBlock')"
+                data-testid="invalid-prompt-session-block"
+              />
+            </div>
+
+            <div v-if="form.invalid_prompt_session_block_enabled">
+              <label for="invalid-prompt-block-ttl" class="input-label">
+                {{ t('admin.settings.features.riskControl.cyberSessionBlockTTL') }}
+                <span class="text-red-500">*</span>
+              </label>
+              <input
+                id="invalid-prompt-block-ttl"
+                v-model.number="form.invalid_prompt_session_block_ttl_seconds"
+                type="number"
+                min="1"
+                class="input"
+                required
+              />
+            </div>
           </div>
         </div>
 
@@ -9911,6 +9942,8 @@ const form = reactive<SettingsForm>({
   cyber_policy_user_allowlist: "",
   cyber_session_block_enabled: false,
   cyber_session_block_ttl_seconds: 3600,
+  invalid_prompt_session_block_enabled: false,
+  invalid_prompt_session_block_ttl_seconds: 3600,
   payment_min_amount: 1,
   payment_max_amount: 10000,
   payment_daily_limit: 50000,
@@ -11441,6 +11474,12 @@ const siteBillingModeHint = computed(() =>
 async function saveSettings() {
   saving.value = true;
   try {
+    const promptBlockTTL = Number(form.invalid_prompt_session_block_ttl_seconds);
+    if (form.invalid_prompt_session_block_enabled && (!Number.isInteger(promptBlockTTL) || promptBlockTTL < 1)) {
+      appStore.showError(t("admin.settings.features.riskControl.invalidPromptTTLInvalid"));
+      return;
+    }
+
     const normalizedTableDefaultPageSize = Math.floor(
       Number(form.table_default_page_size),
     );
@@ -11824,6 +11863,8 @@ async function saveSettings() {
       cyber_session_block_enabled: form.cyber_session_block_enabled,
       cyber_session_block_ttl_seconds:
         Number(form.cyber_session_block_ttl_seconds) || 3600,
+      invalid_prompt_session_block_enabled: form.invalid_prompt_session_block_enabled,
+      invalid_prompt_session_block_ttl_seconds: form.invalid_prompt_session_block_enabled ? promptBlockTTL : undefined,
       payment_min_amount: Number(form.payment_min_amount) || 0,
       payment_max_amount: Number(form.payment_max_amount) || 0,
       payment_daily_limit: Number(form.payment_daily_limit) || 0,

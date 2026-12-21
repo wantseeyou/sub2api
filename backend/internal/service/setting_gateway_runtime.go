@@ -152,13 +152,15 @@ type cachedCodexRestrictionPolicy struct {
 	expiresAt int64 // unix nano
 }
 
-// cachedCyberSessionBlockRuntime cyber 会话屏蔽开关、TTL 与用户白名单缓存（60s TTL）。
+// 两种会话屏蔽策略共享一次配置读取与白名单，分别控制开关和时长。
 // GetCyberSessionBlockRuntime 在网关请求热路径上被调用，避免每次访问 DB。
 type cachedCyberSessionBlockRuntime struct {
-	allowlistedUsers map[int64]struct{}
-	enabled          bool
-	ttl              time.Duration
-	expiresAt        int64 // unix nano
+	invalidPromptEnabled bool          // 提示词安全拒绝是否触发会话屏蔽。
+	invalidPromptTTL     time.Duration // 提示词屏蔽的有效期。
+	allowlistedUsers     map[int64]struct{}
+	enabled              bool
+	ttl                  time.Duration
+	expiresAt            int64 // unix nano
 }
 
 const cyberSessionBlockRuntimeCacheTTL = 60 * time.Second
@@ -171,14 +173,32 @@ const openAIQuotaAutoPauseSettingsDBTimeout = 5 * time.Second
 
 const openAIQuotaAutoPauseSettingsRefreshKey = "openai_quota_auto_pause_settings"
 
+// MaxSessionBlockTTLSeconds 限制秒数转换为 time.Duration 时不会溢出。
+const MaxSessionBlockTTLSeconds = int64((1<<63 - 1) / time.Second)
+
+// 缺失或非法的历史配置按一小时展示并执行，避免零时长导致永久屏蔽。
+func invalidPromptBlockTTLSeconds(raw string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n <= 0 || int64(n) > MaxSessionBlockTTLSeconds {
+		return int(time.Hour / time.Second)
+	}
+	return n
+}
+
 // GetCyberSessionBlockRuntime 返回 (开关, TTL)，进程内缓存 ~60s，
 // 供网关热路径读取时避免 DB 往返。
 // 屏蔽设置与用户白名单在单次 singleflight 中一起读取。
 // 默认值：开关 false，TTL 1h（与粘性会话对齐）。
 func (s *SettingService) GetCyberSessionBlockRuntime(ctx context.Context) (bool, time.Duration) {
+	entry := s.sessionBlockRuntime(ctx)
+	return entry.enabled, entry.ttl
+}
+
+// 同一次刷新发布两个开关与白名单，避免热路径按策略重复访问数据库。
+func (s *SettingService) sessionBlockRuntime(ctx context.Context) *cachedCyberSessionBlockRuntime {
 	if cached, ok := s.cyberSessionBlockRuntimeCache.Load().(*cachedCyberSessionBlockRuntime); ok && cached != nil {
 		if time.Now().UnixNano() < cached.expiresAt {
-			return cached.enabled, cached.ttl
+			return cached
 		}
 	}
 	result, _, _ := s.cyberSessionBlockRuntimeSF.Do("cyber_session_block_runtime", func() (any, error) {
@@ -192,50 +212,47 @@ func (s *SettingService) GetCyberSessionBlockRuntime(ctx context.Context) (bool,
 		dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cyberSessionBlockRuntimeDBTimeout)
 		defer cancel()
 
-		enabledVal, enabledErr := s.settingRepo.GetValue(dbCtx, SettingKeyCyberSessionBlockEnabled)
-		ttlVal, ttlErr := s.settingRepo.GetValue(dbCtx, SettingKeyCyberSessionBlockTTLSeconds)
-
+		values, err := s.settingRepo.GetMultiple(dbCtx, []string{
+			SettingKeyCyberSessionBlockEnabled, SettingKeyCyberSessionBlockTTLSeconds,
+			SettingKeyInvalidPromptSessionBlockEnabled, SettingKeyInvalidPromptSessionBlockTTLSeconds,
+			SettingKeyCyberPolicyUserAllowlist,
+		})
 		previous, _ := s.cyberSessionBlockRuntimeCache.Load().(*cachedCyberSessionBlockRuntime)
 		cacheTTL := cyberSessionBlockRuntimeCacheTTL
-		if enabledErr != nil && !errors.Is(enabledErr, ErrSettingNotFound) {
-			slog.Warn("failed to get cyber_session_block_enabled setting", "error", enabledErr)
-			cacheTTL = cyberSessionBlockRuntimeErrorTTL
-		}
-
-		enabled := enabledErr == nil && strings.TrimSpace(enabledVal) == "true"
-
-		ttl := time.Hour
-		if ttlErr == nil {
-			if n, perr := strconv.Atoi(strings.TrimSpace(ttlVal)); perr == nil && n > 0 {
-				ttl = time.Duration(n) * time.Second
-			}
-		}
-
-		allowlistVal, allowlistErr := s.settingRepo.GetValue(dbCtx, SettingKeyCyberPolicyUserAllowlist)
+		// 加载失败时屏蔽降级为放行，保留上一次可信白名单并缩短重试周期。
 		var allowlistedUsers map[int64]struct{}
-		if allowlistErr == nil {
-			allowlistedUsers, allowlistErr = ParseCyberPolicyUserAllowlist(allowlistVal)
+		allowlistErr := err
+		if err == nil {
+			allowlistedUsers, allowlistErr = ParseCyberPolicyUserAllowlist(values[SettingKeyCyberPolicyUserAllowlist])
+		}
+		ttl := time.Hour
+		if n, parseErr := strconv.Atoi(strings.TrimSpace(values[SettingKeyCyberSessionBlockTTLSeconds])); parseErr == nil && n > 0 {
+			ttl = time.Duration(n) * time.Second
 		}
 		if allowlistErr != nil && !errors.Is(allowlistErr, ErrSettingNotFound) {
-			slog.Warn("failed to load risk control user allowlist", "error", allowlistErr)
+			slog.Warn("failed to load session block settings or risk control allowlist", "error", allowlistErr)
 			cacheTTL = cyberSessionBlockRuntimeErrorTTL
 			if previous != nil {
 				allowlistedUsers = previous.allowlistedUsers
 			}
 		}
 		entry := &cachedCyberSessionBlockRuntime{
-			allowlistedUsers: allowlistedUsers,
-			enabled:          enabled,
-			ttl:              ttl,
-			expiresAt:        time.Now().Add(cacheTTL).UnixNano(),
+			allowlistedUsers:     allowlistedUsers,
+			enabled:              strings.TrimSpace(values[SettingKeyCyberSessionBlockEnabled]) == "true",
+			ttl:                  ttl,
+			invalidPromptEnabled: values[SettingKeyInvalidPromptSessionBlockEnabled] == "true",
+			invalidPromptTTL:     time.Duration(invalidPromptBlockTTLSeconds(values[SettingKeyInvalidPromptSessionBlockTTLSeconds])) * time.Second,
+			expiresAt:            time.Now().Add(cacheTTL).UnixNano(),
 		}
 		s.cyberSessionBlockRuntimeCache.Store(entry)
 		return entry, nil
 	})
 	if entry, ok := result.(*cachedCyberSessionBlockRuntime); ok && entry != nil {
-		return entry.enabled, entry.ttl
+		return entry
 	}
-	return false, time.Hour
+	// 与配置加载失败保持相同的放行语义，不缓存异常结果。
+	slog.Error("unexpected session block runtime result")
+	return &cachedCyberSessionBlockRuntime{ttl: time.Hour, invalidPromptTTL: time.Hour}
 }
 
 // GetAntigravityUserAgentVersion 返回 Antigravity 上游请求使用的版本号。

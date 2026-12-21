@@ -50,7 +50,7 @@ func (r *captureModerationRepo) ListLogs(context.Context, service.ContentModerat
 	return nil, nil, nil
 }
 
-func (r *captureModerationRepo) CountFlaggedByUserSince(context.Context, int64, time.Time, bool) (int, error) {
+func (r *captureModerationRepo) CountFlaggedByUserSince(context.Context, int64, time.Time, service.ContentModerationBanExclusions) (int, error) {
 	return 0, nil
 }
 
@@ -292,11 +292,26 @@ func TestWriteCyberSessionBlockedResponse_EmitsSSEWhenStreamAlreadyCommitted(t *
 		c.Writer.WriteHeader(http.StatusOK)
 		_, _ = c.Writer.Write([]byte(": ping\n\n"))
 
-		writeCyberSessionBlockedResponse(c, cyberBlockFormatResponses)
+		writeCyberSessionBlockedResponse(c, cyberBlockFormatResponses, "cyber")
 
 		require.Equal(t, http.StatusOK, rec.Code)
 		require.Contains(t, rec.Body.String(), "event: response.failed\ndata: {")
 		require.Contains(t, rec.Body.String(), "session_blocked_by_cyber_policy")
+	})
+
+	t.Run("invalid_prompt_committed_sse", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		c.Writer.Header().Set("Content-Type", "text/event-stream")
+		_, _ = c.Writer.Write([]byte(": ping\n\n"))
+
+		writeCyberSessionBlockedResponse(c, cyberBlockFormatResponses, "invalid_prompt:one")
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Contains(t, rec.Body.String(), "event: response.failed")
+		require.Contains(t, rec.Body.String(), "session_blocked_by_invalid_prompt")
+		require.NotContains(t, rec.Body.String(), "session_blocked_by_cyber_policy")
 	})
 
 	t.Run("anthropic_committed_sse", func(t *testing.T) {
@@ -307,7 +322,7 @@ func TestWriteCyberSessionBlockedResponse_EmitsSSEWhenStreamAlreadyCommitted(t *
 		c.Writer.WriteHeader(http.StatusOK)
 		_, _ = c.Writer.Write([]byte(": ping\n\n"))
 
-		writeCyberSessionBlockedResponse(c, cyberBlockFormatAnthropic)
+		writeCyberSessionBlockedResponse(c, cyberBlockFormatAnthropic, "cyber")
 
 		require.Equal(t, http.StatusOK, rec.Code)
 		require.Contains(t, rec.Body.String(), "event:error")
@@ -322,7 +337,7 @@ func TestWriteCyberSessionBlockedResponse_EmitsSSEWhenStreamAlreadyCommitted(t *
 		c.Writer.WriteHeader(http.StatusOK)
 		_, _ = c.Writer.Write([]byte(": ping\n\n"))
 
-		writeCyberSessionBlockedResponse(c, cyberBlockFormatChat)
+		writeCyberSessionBlockedResponse(c, cyberBlockFormatChat, "cyber")
 
 		require.Equal(t, http.StatusOK, rec.Code)
 		require.Contains(t, rec.Body.String(), "data: {")

@@ -73,7 +73,7 @@ func TestBuildContentModerationLogWhere_ErrorExcludesImageSafetyEvidence(t *test
 	require.Empty(t, args)
 	sql := strings.Join(where, " AND ")
 	require.Contains(t, sql, "l.error <> ''")
-	require.Contains(t, sql, "l.action NOT IN ('image_safety', 'openai_safety', 'cyber_policy', 'claude_safeguard')")
+	require.Contains(t, sql, "l.action NOT IN ('image_safety', 'openai_safety', 'cyber_policy', 'claude_safeguard', 'invalid_prompt')")
 }
 
 func TestContentModerationRepositoryCountFlaggedByUserSince_ExcludesHashBlock(t *testing.T) {
@@ -84,10 +84,10 @@ func TestContentModerationRepositoryCountFlaggedByUserSince_ExcludesHashBlock(t 
 	repo := NewContentModerationRepository(db)
 	since := time.Now().Add(-time.Hour)
 	mock.ExpectQuery(regexp.QuoteMeta("AND action <> 'hash_block'")).
-		WithArgs(int64(1001), since, false).
+		WithArgs(int64(1001), since, false, false).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
 
-	count, err := repo.CountFlaggedByUserSince(context.Background(), 1001, since, false)
+	count, err := repo.CountFlaggedByUserSince(context.Background(), 1001, since, service.ContentModerationBanExclusions{})
 
 	require.NoError(t, err)
 	require.Equal(t, 2, count)
@@ -102,10 +102,10 @@ func TestContentModerationRepositoryCountFlaggedByUserSince_ExcludesCyberPolicyW
 	repo := NewContentModerationRepository(db)
 	since := time.Now().Add(-time.Hour)
 	mock.ExpectQuery(regexp.QuoteMeta("AND ($3::bool IS FALSE OR action NOT IN ('cyber_policy', 'claude_safeguard'))")).
-		WithArgs(int64(1001), since, true).
+		WithArgs(int64(1001), since, true, false).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(3))
 
-	count, err := repo.CountFlaggedByUserSince(context.Background(), 1001, since, true)
+	count, err := repo.CountFlaggedByUserSince(context.Background(), 1001, since, service.ContentModerationBanExclusions{CyberPolicy: true})
 
 	require.NoError(t, err)
 	require.Equal(t, 3, count)
@@ -119,10 +119,25 @@ func TestContentModerationRepositoryCountFlaggedByUserSince_ExcludesCyberLogOnly
 	repo := NewContentModerationRepository(db)
 	since := time.Now().Add(-time.Hour)
 	mock.ExpectQuery(regexp.QuoteMeta("AND mode <> 'cyber_log_only'\n  AND mode <> 'risk_control_log_only'")).
-		WithArgs(int64(12), since, false).
+		WithArgs(int64(12), since, false, false).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	count, err := repo.CountFlaggedByUserSince(context.Background(), 12, since, false)
+	count, err := repo.CountFlaggedByUserSince(context.Background(), 12, since, service.ContentModerationBanExclusions{})
 	require.NoError(t, err)
 	require.Zero(t, count)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 只排除提示词安全拒绝时，仍须计入同一用户的 cyber_policy 记录。
+func TestContentModerationRepositoryCountFlaggedByUserSince_ExcludesInvalidPrompt(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	since := time.Now().Add(-time.Hour)
+	mock.ExpectQuery(regexp.QuoteMeta("AND ($4::bool IS FALSE OR action <> 'invalid_prompt')")).
+		WithArgs(int64(1001), since, false, true).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+	count, err := NewContentModerationRepository(db).CountFlaggedByUserSince(context.Background(), 1001, since, service.ContentModerationBanExclusions{InvalidPrompt: true})
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

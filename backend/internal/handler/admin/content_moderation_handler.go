@@ -58,6 +58,9 @@ type contentModerationConfigRequest struct {
 	BlockedKeywords                *[]string                             `json:"blocked_keywords"`
 	KeywordBlockingMode            *string                               `json:"keyword_blocking_mode"`
 	ModelFilter                    *service.ContentModerationModelFilter `json:"model_filter"`
+
+	// 上游提示词安全拒绝是否排除出当次及历史封号计数。
+	InvalidPromptExcludeFromBanCount *bool `json:"invalid_prompt_exclude_from_ban_count"`
 }
 
 type contentModerationAPIKeyTestRequest struct {
@@ -126,6 +129,8 @@ func (h *ContentModerationHandler) UpdateConfig(c *gin.Context) {
 		BlockedKeywords:                req.BlockedKeywords,
 		KeywordBlockingMode:            req.KeywordBlockingMode,
 		ModelFilter:                    req.ModelFilter,
+
+		InvalidPromptExcludeFromBanCount: req.InvalidPromptExcludeFromBanCount,
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)

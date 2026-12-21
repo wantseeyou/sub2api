@@ -17,11 +17,14 @@ type failingAllowlistRepo struct {
 	failKey string
 }
 
-func (r *failingAllowlistRepo) GetValue(ctx context.Context, key string) (string, error) {
-	if key == r.failKey || r.failKey == "all" {
-		return "", errors.New("database unavailable")
+// 模拟白名单所在批次读取失败，验证失败不会清空已生效的白名单。
+func (r *failingAllowlistRepo) GetMultiple(ctx context.Context, keys []string) (map[string]string, error) {
+	for _, key := range keys {
+		if key == r.failKey || r.failKey == "all" {
+			return nil, errors.New("database unavailable")
+		}
 	}
-	return r.fakeSettingRepo.GetValue(ctx, key)
+	return r.fakeSettingRepo.GetMultiple(ctx, keys)
 }
 
 func TestRiskControlAllowlistRetainsLastGoodValueAndRetries(t *testing.T) {

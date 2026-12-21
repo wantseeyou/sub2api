@@ -118,42 +118,121 @@ func (s *OpenAIGatewayService) MarkCyberSessionBlocked(ctx context.Context, bloc
 	}
 }
 
-// FindCyberSessionBlockedForRequest applies explicit-first lookup followed by
-// scope-gated transcript matching. All failures remain fail-open.
+// 提示词屏蔽使用独立键空间；旧 cyber 的 Redis 键和有效期保持不变。
+const invalidPromptSessionPrefix = "invalid_prompt:"
+
+// IsInvalidPromptSessionBlock 区分两类屏蔽原因，供索引隔离和客户端错误分类使用。
+func IsInvalidPromptSessionBlock(key string) bool {
+	return strings.HasPrefix(key, invalidPromptSessionPrefix)
+}
+
+// InvalidPromptSessionBlockRuntime 返回提示词拒绝的独立会话屏蔽开关和时长，缺省关闭。
+func (s *OpenAIGatewayService) InvalidPromptSessionBlockRuntime(ctx context.Context) (bool, time.Duration) {
+	if s == nil || s.settingService == nil {
+		return false, time.Hour
+	}
+	cfg := s.settingService.sessionBlockRuntime(ctx)
+	return cfg.invalidPromptEnabled, cfg.invalidPromptTTL
+}
+
+// 无会话 ID 时来源也是精确键的一部分；共享 API Key 的不同客户端不能互相命中相同历史。
+func invalidPromptTranscriptPrefix(scope string) string {
+	return invalidPromptSessionPrefix + scope + ":"
+}
+
+// MarkInvalidPromptSessionBlocked 为本次命中的会话写入独立屏蔽键，不修改调用方提供的键。
+func (s *OpenAIGatewayService) MarkInvalidPromptSessionBlocked(ctx context.Context, block CyberSessionBlock, ttl time.Duration) {
+	store := s.cyberSessionBlockStore()
+	if store == nil || len(block.Keys) == 0 || ttl <= 0 {
+		return
+	}
+	prefix := invalidPromptSessionPrefix
+	if block.ScopeKey != "" {
+		prefix = invalidPromptTranscriptPrefix(block.ScopeKey)
+		block.ScopeKey = invalidPromptSessionPrefix + block.ScopeKey
+	}
+	keys := make([]string, len(block.Keys))
+	for i, key := range block.Keys {
+		keys[i] = prefix + key
+	}
+	block.Keys = keys
+	if err := store.SetCyberSessionBlocked(ctx, block, ttl); err != nil {
+		logger.LegacyPrintf("service.openai_gateway", "invalid_prompt session block write failed: err=%v", err)
+	}
+}
+
+// FindCyberSessionBlockedForRequest 查找已启用的两类会话屏蔽，返回带来源的命中键；缓存失败时放行。
 func (s *OpenAIGatewayService) FindCyberSessionBlockedForRequest(ctx context.Context, apiKeyID int64, c *gin.Context, body []byte, clientIP, userAgent string) string {
-	enabled, _ := s.CyberSessionBlockRuntime(ctx)
-	if !enabled {
+	cyber, _ := s.CyberSessionBlockRuntime(ctx)
+	prompt, _ := s.InvalidPromptSessionBlockRuntime(ctx)
+	if !cyber && !prompt {
 		return ""
 	}
+	return s.findSessionBlock(ctx, apiKeyID, c, body, clientIP, userAgent, cyber, prompt)
+}
+
+// InvalidPromptTurnBlocked 在后续 WS 轮次检查其他连接写入的屏蔽，不改变现有 cyber 连接策略。
+func (s *OpenAIGatewayService) InvalidPromptTurnBlocked(ctx context.Context, apiKeyID int64, c *gin.Context, body []byte, clientIP, userAgent string) bool {
+	return s.findSessionBlock(ctx, apiKeyID, c, body, clientIP, userAgent, false, true) != ""
+}
+
+// 只查询调用方启用的策略；两者均启用时显式会话键只需一次批量读取。
+func (s *OpenAIGatewayService) findSessionBlock(ctx context.Context, apiKeyID int64, c *gin.Context, body []byte, clientIP, userAgent string, cyber, prompt bool) string {
 	store := s.cyberSessionBlockStore()
 	if store == nil {
 		return ""
 	}
 	if explicitKey := CyberSessionExplicitBlockKey(apiKeyID, c, body); explicitKey != "" {
-		key, err := store.FindCyberSessionBlocked(ctx, []string{explicitKey})
+		// 同一把 Key 下有明确会话 ID 时，提示词拒绝不应误伤拥有相同历史的新会话。
+		keys := make([]string, 0, 2)
+		if cyber {
+			keys = append(keys, explicitKey)
+		}
+		if prompt {
+			keys = append(keys, invalidPromptSessionPrefix+explicitKey)
+			prompt = false
+		}
+		key, err := store.FindCyberSessionBlocked(ctx, keys)
 		if err != nil {
-			logger.LegacyPrintf("service.openai_gateway", "cyber explicit session read failed: err=%v", err)
+			logger.LegacyPrintf("service.openai_gateway", "explicit session block read failed: err=%v", err)
 			return ""
 		}
-		if key != "" {
+		if key != "" || !cyber {
 			return key
 		}
 	}
-	lengths, err := store.CyberSessionTranscriptLengths(ctx, apiKeyID, CyberSessionScopeKey(apiKeyID, clientIP, userAgent))
+	scope := CyberSessionScopeKey(apiKeyID, clientIP, userAgent)
+	if cyber {
+		if key := findBlockedTranscript(ctx, store, apiKeyID, body, scope, ""); key != "" {
+			return key
+		}
+	}
+	if prompt {
+		return findBlockedTranscript(ctx, store, apiKeyID, body, scope, invalidPromptSessionPrefix)
+	}
+	return ""
+}
+
+// 只按该策略和来源已记录的长度复算历史前缀，最终必须精确匹配，不能仅凭长度拦截。
+func findBlockedTranscript(ctx context.Context, store CyberSessionBlockStore, apiKeyID int64, body []byte, scope, prefix string) string {
+	lengths, err := store.CyberSessionTranscriptLengths(ctx, apiKeyID, prefix+scope)
 	if err != nil {
-		logger.LegacyPrintf("service.openai_gateway", "cyber session scope read failed: err=%v", err)
+		logger.LegacyPrintf("service.openai_gateway", "session block scope read failed: err=%v", err)
 		return ""
 	}
-	// Blocked prefixes are recomputed only at their recorded lengths, so any
-	// number of appended items still reaches them and history length alone
-	// never decides a block.
 	keys := cyberSessionTranscriptKeysAt(apiKeyID, body, lengths)
 	if len(keys) == 0 {
 		return ""
 	}
+	if prefix == invalidPromptSessionPrefix {
+		keyPrefix := invalidPromptTranscriptPrefix(scope)
+		for i := range keys {
+			keys[i] = keyPrefix + keys[i]
+		}
+	}
 	key, err := store.FindCyberSessionBlocked(ctx, keys)
 	if err != nil {
-		logger.LegacyPrintf("service.openai_gateway", "cyber session block batch read failed: err=%v", err)
+		logger.LegacyPrintf("service.openai_gateway", "session block batch read failed: err=%v", err)
 		return ""
 	}
 	return key

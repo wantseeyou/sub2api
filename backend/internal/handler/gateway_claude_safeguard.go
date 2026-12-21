@@ -76,7 +76,7 @@ func (h *GatewayHandler) rejectGatewayCyberSessionBlocked(c *gin.Context, apiKey
 	if key == "" {
 		return false
 	}
-	writeCyberSessionBlockedResponse(c, format)
+	writeCyberSessionBlockedResponse(c, format, key)
 	if opsSvc := h.gatewayOpsService(); opsSvc != nil {
 		c.Set(opsDedicatedErrorRecordedKey, true)
 		meta := cyberPolicyOpsErrorMeta{

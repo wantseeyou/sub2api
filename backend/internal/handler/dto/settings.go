@@ -352,6 +352,9 @@ type SystemSettings struct {
 	CyberPolicyUserAllowlist    string `json:"cyber_policy_user_allowlist"`
 	CyberSessionBlockTTLSeconds int    `json:"cyber_session_block_ttl_seconds"`
 
+	InvalidPromptSessionBlockEnabled    bool `json:"invalid_prompt_session_block_enabled"`     // 是否在上游提示词安全拒绝后屏蔽本会话。
+	InvalidPromptSessionBlockTTLSeconds int  `json:"invalid_prompt_session_block_ttl_seconds"` // 屏蔽时长（秒），独立于 cyber_policy。
+
 	// Affiliate (邀请返利) feature switch
 	AffiliateEnabled bool `json:"affiliate_enabled"`
 

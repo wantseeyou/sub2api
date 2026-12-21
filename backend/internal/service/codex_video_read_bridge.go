@@ -1154,6 +1154,9 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 		if resp.StatusCode >= http.StatusBadRequest {
 			errBody := s.readUpstreamErrorBody(resp)
 			errBody = s.redactAgentIdentitySensitiveBody(turnReqCtx, account, errBody)
+			if resp.StatusCode == http.StatusBadRequest {
+				markOpenAIInvalidPrompt(c, errBody)
+			}
 			if hit, code, cyberMsg := detectOpenAICyberPolicy(errBody); hit {
 				MarkOpsCyberPolicy(c, CyberPolicyMark{
 					Code:           code,
@@ -1948,6 +1951,7 @@ func (s *OpenAIGatewayService) extractOpenAIVideoTurnResponseJSON(
 				hasFailedUsage = true
 			}
 			commitSSEObservation(hasFailedUsage && openAIUsageHasBillableTokens(failedUsage))
+			markOpenAIInvalidPrompt(c, terminalPayload)
 			if hit, code, cyberMsg := detectOpenAICyberPolicy(terminalPayload); hit {
 				inTok := failedUsage.InputTokens
 				outTok := failedUsage.OutputTokens

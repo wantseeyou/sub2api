@@ -224,6 +224,10 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyCyberPolicyUserAllowlist:    "",
 		SettingKeyCyberSessionBlockTTLSeconds: "3600",
 
+		// 两类拒绝独立启用，默认不改变已有会话的准入。
+		SettingKeyInvalidPromptSessionBlockEnabled:    "false",
+		SettingKeyInvalidPromptSessionBlockTTLSeconds: "3600",
+
 		// Claude Code version check (default: empty = disabled)
 		SettingKeyMinClaudeCodeVersion: "",
 		SettingKeyMaxClaudeCodeVersion: "",
@@ -853,6 +857,8 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result.RiskControlEnabled = settings[SettingKeyRiskControlEnabled] == "true"
 
 	// cyber 会话屏蔽（默认关闭，TTL 默认 3600s）
+	result.InvalidPromptSessionBlockEnabled = settings[SettingKeyInvalidPromptSessionBlockEnabled] == "true"
+	result.InvalidPromptSessionBlockTTLSeconds = invalidPromptBlockTTLSeconds(settings[SettingKeyInvalidPromptSessionBlockTTLSeconds])
 	result.CyberSessionBlockEnabled = settings[SettingKeyCyberSessionBlockEnabled] == "true"
 	result.CyberPolicyUserAllowlist = settings[SettingKeyCyberPolicyUserAllowlist]
 	if v, err := strconv.Atoi(strings.TrimSpace(settings[SettingKeyCyberSessionBlockTTLSeconds])); err == nil && v > 0 {
