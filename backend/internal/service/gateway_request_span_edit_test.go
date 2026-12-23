@@ -127,11 +127,11 @@ func TestGatewayRequestArrayRewritesLargePayloadAllocation(t *testing.T) {
 		largeBody := buildBody(strings.Repeat("p", 2<<20))
 
 		smallAlloc := measureTotalAllocBytes(func() {
-			_ = syncBillingHeaderVersion(smallBody, "claude-cli/2.1.200 (external, cli)")
+			_ = syncBillingHeaderVersion(smallBody, "claude-cli/2.1.200 (external, cli)", nil)
 		})
 		var out []byte
 		largeAlloc := measureTotalAllocBytes(func() {
-			out = syncBillingHeaderVersion(largeBody, "claude-cli/2.1.200 (external, cli)")
+			out = syncBillingHeaderVersion(largeBody, "claude-cli/2.1.200 (external, cli)", nil)
 		})
 		require.True(t, gjson.ValidBytes(out))
 		require.Equal(t, 1500, bytes.Count(out, []byte("cc_version=2.1.200")))
