@@ -223,6 +223,8 @@ type SystemSettings struct {
 	ClaudeCodeClientVersionSynced          string `json:"claude_code_client_version_synced"`
 	ClaudeCodeVersionAutoSyncEnabled       bool   `json:"claude_code_version_auto_sync_enabled"`
 
+	CodexMaxBodySizeMiB int `json:"codex_max_body_size_mib"` // Codex 常规 HTTP 请求体及 WS 单条消息的上限（MiB），不含上下文压缩。
+
 	// codex_cli_only 加固
 	MinCodexVersion                      string `json:"min_codex_version"`
 	MaxCodexVersion                      string `json:"max_codex_version"`

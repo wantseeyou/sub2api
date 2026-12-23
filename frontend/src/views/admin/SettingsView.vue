@@ -4466,6 +4466,30 @@
               </h2>
             </div>
             <div class="p-6 space-y-4">
+                <div class="flex flex-col gap-3 border-b border-gray-100 pb-5 sm:flex-row sm:items-center sm:justify-between sm:gap-8 dark:border-dark-700">
+                  <div>
+                    <label for="codex-max-body-size" class="block text-base font-semibold text-gray-900 dark:text-white">
+                      {{ t("admin.settings.gatewayForwarding.codexMaxBodySize") }}
+                    </label>
+                    <p id="codex-max-body-size-hint" class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                      {{ t("admin.settings.gatewayForwarding.codexMaxBodySizeHint") }}
+                    </p>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-2">
+                    <input
+                      id="codex-max-body-size"
+                      v-model.number="form.codex_max_body_size_mib"
+                      type="number"
+                      min="1"
+                      max="256"
+                      step="1"
+                      required
+                      aria-describedby="codex-max-body-size-hint"
+                      class="input w-28 tabular-nums"
+                    />
+                    <span class="text-sm text-gray-600 dark:text-gray-300">MiB</span>
+                  </div>
+                </div>
                 <div>
                   <h3 class="text-base font-semibold text-gray-900 dark:text-white">
                     {{ t("admin.settings.gatewayForwarding.codexClientRestrictionTitle") }}
@@ -10156,6 +10180,7 @@ const form = reactive<SettingsForm>({
   // 只读展示：自动同步任务写入的官方最新稳定版，不参与提交（提交载荷按字段显式构造）
   claude_code_client_version_synced: "",
   claude_code_version_auto_sync_enabled: true,
+  codex_max_body_size_mib: 64,
   // codex_cli_only 加固
   min_codex_version: "",
   max_codex_version: "",
@@ -11454,6 +11479,12 @@ const siteBillingModeHint = computed(() =>
 async function saveSettings() {
   saving.value = true;
   try {
+    const codexMaxBodySize = form.codex_max_body_size_mib;
+    if (!Number.isInteger(codexMaxBodySize) || codexMaxBodySize < 1 || codexMaxBodySize > 256) {
+      appStore.showError(t("admin.settings.gatewayForwarding.codexMaxBodySizeInvalid"));
+      return;
+    }
+
     const promptBlockTTL = Number(form.invalid_prompt_session_block_ttl_seconds);
     if (form.invalid_prompt_session_block_enabled && (!Number.isInteger(promptBlockTTL) || promptBlockTTL < 1)) {
       appStore.showError(t("admin.settings.features.riskControl.invalidPromptTTLInvalid"));
@@ -11827,6 +11858,7 @@ async function saveSettings() {
       claude_code_client_version: form.claude_code_client_version?.trim() || "",
       claude_code_version_auto_sync_enabled:
         form.claude_code_version_auto_sync_enabled,
+      codex_max_body_size_mib: codexMaxBodySize,
       min_codex_version: form.min_codex_version?.trim() || "",
       max_codex_version: form.max_codex_version?.trim() || "",
       codex_cli_only_allow_app_server_clients:

@@ -646,6 +646,9 @@ export default {
         claudeCodeVersionAutoSyncHint: '每小时检查官方发布信息；当前出站版本固定为 2.1.299，不随检查结果升级。关闭后停止检查。',
         claudeCodeVersionSyncedValue: '当前同步到：{version}',
         codexHardeningTitle: 'Codex 设置',
+        codexMaxBodySize: '请求大小上限',
+        codexMaxBodySizeHint: '限制 Codex 的 HTTP 请求体和 WebSocket 单条消息，不含 /responses/compact 和 V2 压缩请求。默认 64 MiB，可设为 1–256 MiB。已有连接需重连后生效。',
+        codexMaxBodySizeInvalid: 'Codex 请求大小上限须为 1–256 之间的整数（MiB）。',
         codexClientRestrictionTitle: 'Codex 客户端限制',
         codexHardeningDesc:
           '仅对已开启「仅允许 Codex 官方客户端」的 OpenAI OAuth 账号生效（全局）。在 User-Agent/Originator 之外，用版本区间、引擎指纹门与黑/白名单巩固判定。',

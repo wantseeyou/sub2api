@@ -265,6 +265,28 @@ func applyOpenAICodexBetaFeatures(c *gin.Context, account *Account, h http.Heade
 	h.Set("x-codex-beta-features", openAIRemoteCompactionV2Feature)
 }
 
+// IsCodexCompactionV2Payload 仅为超限请求识别原生压缩：HTTP 需流式请求，WS 需 response.create 消息。
+func IsCodexCompactionV2Payload(body []byte, websocket bool) bool {
+	// 能力协商头属于整个会话，不能据此放行同一会话中的普通请求。
+	if !HasCompactionTriggerInInput(body) {
+		return false
+	}
+	root := parseRawJSONView(body)
+	if websocket {
+		if root.Get("type").Str != "response.create" {
+			return false
+		}
+	} else if root.Get("stream").Type != gjson.True {
+		return false
+	}
+	// 大小检查早于协议校验，不能让残缺 JSON 或重复字段借首值取得豁免。
+	if !json.Valid(body) || !utf8.Valid(body) {
+		return false
+	}
+	_, conflict := requestmodel.ConflictingField("application/json", body)
+	return !conflict
+}
+
 // HasCompactionTriggerInInput detects an input item with
 // type="compaction_trigger". The handler combines this body signal with the
 // request path and stream flag to distinguish the native remote compaction v2

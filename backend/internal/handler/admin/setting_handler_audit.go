@@ -411,6 +411,9 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if before.MaxClaudeCodeVersion != after.MaxClaudeCodeVersion {
 		changed = append(changed, "max_claude_code_version")
 	}
+	if before.CodexMaxBodySizeMiB != after.CodexMaxBodySizeMiB {
+		changed = append(changed, service.SettingKeyCodexMaxBodySizeMiB)
+	}
 	if before.MinCodexVersion != after.MinCodexVersion {
 		changed = append(changed, "min_codex_version")
 	}

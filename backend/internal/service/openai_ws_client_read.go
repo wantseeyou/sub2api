@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	coderws "github.com/coder/websocket"
 )
 
@@ -14,8 +16,7 @@ type openAIWSClientReadResult struct {
 	err         error
 }
 
-// ReadOpenAIWSClientMessage keeps one reader alive while control events send
-// their close frame, then closes the transport and joins that reader.
+// ReadOpenAIWSClientMessage 在控制事件关闭连接时等待读取结束，并对 Codex 普通消息执行单条大小限制。
 func ReadOpenAIWSClientMessage(
 	controlCtx context.Context,
 	conn *coderws.Conn,
@@ -97,6 +98,14 @@ func readOpenAIWSClientMessageWithTimeoutStart(
 	for {
 		select {
 		case result := <-readDone:
+			// 首条、连接池续轮和透传续轮共用这里。只检查已解压的当前消息，不能把 V2 豁免保留到下一轮。
+			limit := httputil.RequestBodyLimitFromContext(controlCtx)
+			if result.err == nil && limit > 0 && int64(len(result.payload)) > limit && !IsCodexCompactionV2Payload(result.payload, true) {
+				reason := fmt.Sprintf("read limited at %d bytes", limit)
+				// 在上层将读取失败归类为缺少首帧或断流前，先发送原有的 1009 关闭码。
+				_ = conn.Close(coderws.StatusMessageTooBig, reason)
+				return 0, nil, NewOpenAIWSClientCloseError(coderws.StatusMessageTooBig, reason, coderws.ErrMessageTooBig)
+			}
 			return result.messageType, result.payload, result.err
 		case <-timeoutStart:
 			startTimeout()

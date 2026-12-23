@@ -695,6 +695,8 @@ export interface SystemSettings {
   claude_code_client_version: string;
   claude_code_client_version_synced: string;
   claude_code_version_auto_sync_enabled: boolean;
+  /** Codex 普通 HTTP 请求体与单条 WebSocket 消息的上限，单位为 MiB，不含压缩请求。 */
+  codex_max_body_size_mib: number;
   // codex_cli_only 加固
   min_codex_version: string;
   max_codex_version: string;
@@ -1033,6 +1035,8 @@ export interface UpdateSettingsRequest {
   openai_codex_version_auto_sync_enabled?: boolean;
   claude_code_client_version?: string;
   claude_code_version_auto_sync_enabled?: boolean;
+  /** 省略时保留已保存的 Codex 请求大小上限。 */
+  codex_max_body_size_mib?: number;
   // codex_cli_only 加固
   min_codex_version?: string;
   max_codex_version?: string;

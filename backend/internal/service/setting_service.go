@@ -136,6 +136,9 @@ type SettingService struct {
 	codexRestrictionPolicyCache atomic.Value // *cachedCodexRestrictionPolicy
 	codexRestrictionPolicySF    singleflight.Group
 
+	codexBodyLimitMu    sync.Mutex                           // 串行化 Codex 请求上限的冷读和保存后刷新。
+	codexBodyLimitCache atomic.Pointer[cachedCodexBodyLimit] // 供 HTTP 和 WS 入口共享的只读快照。
+
 	cyberSessionBlockRuntimeMu    sync.Mutex
 	cyberSessionBlockRuntimeCache atomic.Value // *cachedCyberSessionBlockRuntime
 	cyberSessionBlockRuntimeSF    singleflight.Group

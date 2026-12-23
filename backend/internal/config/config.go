@@ -1408,8 +1408,10 @@ type GatewayOpenAIWSConfig struct {
 	StoreDisabledForceNewConn bool `mapstructure:"store_disabled_force_new_conn"`
 	// PrewarmGenerateEnabled: 是否启用 WSv2 generate=false 预热（默认 false）
 	PrewarmGenerateEnabled bool `mapstructure:"prewarm_generate_enabled"`
-	// ClientReadLimitBytes: 入站客户端 WS 单帧读取上限。
+	// ClientReadLimitBytes: 入站客户端 WS 单条消息的读取上限（字节）。
 	ClientReadLimitBytes int64 `mapstructure:"client_read_limit_bytes"`
+	// ClientReadLimitBytesDefaulted 区分内置默认值和部署方显式设置的硬上限。
+	ClientReadLimitBytesDefaulted bool `mapstructure:"-" yaml:"-" json:"-"`
 	// HTTPBridgeEnabled: 大请求发送前改用 HTTP Responses；原生 WS 保持客户端协议。
 	HTTPBridgeEnabled bool `mapstructure:"http_bridge_enabled"`
 	// HTTPBridgeThresholdBytes: HTTP 转 WS 与原生 WS 桥接共用的报文阈值；0 跟随上游握手限制，未知时使用 15 MiB。
@@ -1998,6 +2000,8 @@ func load(allowMissingJWTSecret bool) (*Config, error) {
 		cfg.Security.ForwardedClientIPHeaders = normalizeStringSlice(strings.Split(forwardedClientIPHeadersEnv, ","))
 	}
 	cfg.Server.TrustedProxiesConfigured = trustedProxiesConfigured
+	cfg.Gateway.OpenAIWS.ClientReadLimitBytesDefaulted = !viper.InConfig("gateway.openai_ws.client_read_limit_bytes") &&
+		os.Getenv("GATEWAY_OPENAI_WS_CLIENT_READ_LIMIT_BYTES") == ""
 	// Mirror viper's own precedence: an empty environment variable is ignored by
 	// viper, so it must not pin the static default either (e.g. Compose ${VAR:-}).
 	if !viper.InConfig("gateway.request_body_memory_budget_bytes") && os.Getenv("GATEWAY_REQUEST_BODY_MEMORY_BUDGET_BYTES") == "" {

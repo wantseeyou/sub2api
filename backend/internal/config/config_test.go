@@ -723,6 +723,19 @@ func TestLoadDefaultOpenAIWSConfig(t *testing.T) {
 	}
 }
 
+// 只有内置的 WS 默认值可以由后台提高，显式设置相同数值也必须作为硬上限保留。
+func TestLoadCodexBodyLimitWSDefault(t *testing.T) {
+	for _, value := range []string{"", "67108864", "1048576"} {
+		t.Run("limit="+value, func(t *testing.T) {
+			resetViperWithJWTSecret(t)
+			t.Setenv("GATEWAY_OPENAI_WS_CLIENT_READ_LIMIT_BYTES", value)
+			cfg, err := Load()
+			require.NoError(t, err)
+			require.Equal(t, value == "", cfg.Gateway.OpenAIWS.ClientReadLimitBytesDefaulted)
+		})
+	}
+}
+
 func TestLoadOpenAIWSClientFirstMessageTimeoutFromEnv(t *testing.T) {
 	resetViperWithJWTSecret(t)
 	t.Setenv("GATEWAY_OPENAI_WS_CLIENT_FIRST_MESSAGE_TIMEOUT_SECONDS", "120")

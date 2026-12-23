@@ -150,6 +150,32 @@ func TestDecompressRequestBodyRejectsOversizeInsteadOfTruncating(t *testing.T) {
 	}
 }
 
+// Codex 允许管理员提高解压上限，超过原 64 MiB 的 zstd 消息也应按配置读取。
+func TestCodexBodyLimitAboveDefaultWithZstd(t *testing.T) {
+	var compressed bytes.Buffer
+	encoder, err := zstd.NewWriter(&compressed, zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(1<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := bytes.Repeat([]byte{'x'}, 1<<20)
+	for range 65 {
+		if _, err := encoder.Write(chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := encoder.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	const limit = 65 << 20
+	ctx := WithRequestBodyLimit(t.Context(), limit)
+	req := newRequestWithBody(t, compressed.Bytes(), "zstd").WithContext(ctx)
+	body, err := ReadRequestBodyWithPrealloc(req)
+	if err != nil || len(body) != limit {
+		t.Fatalf("decoded %d bytes, want %d: %v", len(body), limit, err)
+	}
+}
+
 func TestDecodedRequestBodySharesMemoryBudget(t *testing.T) {
 	var compressed bytes.Buffer
 	encoder := gzip.NewWriter(&compressed)
