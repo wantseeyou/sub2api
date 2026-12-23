@@ -460,13 +460,13 @@ func defaultAPIKeyBetaHeader(body []byte) string {
 
 // The legacy streaming beta is incompatible with the stable computer and
 // browser toolsets. The per-tool eager_input_streaming field remains available.
-// Applies to Sonnet 5.5 and Haiku 5.5, which share the computer_toolset_20260801
+// Applies to Opus/Sonnet 5.6, Sonnet 5.5 and Haiku 5.5 with the computer_toolset_20260801
 // / browser_toolset_20260801 toolsets (Haiku 5.5 migration guide).
 func filterSonnet55ToolsetBeta(header string, body []byte, modelID string) string {
 	if at := strings.IndexByte(modelID, '@'); at >= 0 {
 		modelID = modelID[:at] // Vertex's dated model ID
 	}
-	if !claude.IsSonnet55(modelID) && !claude.IsHaiku55(modelID) {
+	if !claude.IsSonnet55(modelID) && !claude.IsHaiku55(modelID) && claude.Claude56ModelID(modelID) == "" {
 		return header
 	}
 	tools := gjson.GetBytes(body, "tools")
@@ -739,10 +739,14 @@ type betaPolicyResult struct {
 
 // evaluateBetaPolicy loads settings once and evaluates all rules against the given request.
 func (s *GatewayService) evaluateBetaPolicy(ctx context.Context, betaHeader string, account *Account, model string) betaPolicyResult {
-	if s.settingService == nil {
+	return evaluateAnthropicBetaPolicy(ctx, s.settingService, betaHeader, account, model)
+}
+
+func evaluateAnthropicBetaPolicy(ctx context.Context, settingsService *SettingService, betaHeader string, account *Account, model string) betaPolicyResult {
+	if settingsService == nil {
 		return betaPolicyResult{}
 	}
-	settings, err := s.settingService.GetBetaPolicySettings(ctx)
+	settings, err := settingsService.GetBetaPolicySettings(ctx)
 	if err != nil || settings == nil {
 		return betaPolicyResult{}
 	}

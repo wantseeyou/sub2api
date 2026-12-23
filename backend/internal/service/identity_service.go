@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +18,116 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
+
+// 预编译正则表达式（避免每次调用重新编译）
+var (
+	// 匹配 User-Agent 版本号: xxx/x.y.z
+	userAgentVersionRegex = regexp.MustCompile(`/(\d+)\.(\d+)\.(\d+)`)
+
+	// fingerprintUserAgentPattern 校验可写入账号级持久身份的 User-Agent 形态：
+	// <product>/<major>.<minor>.<patch> 之后必须紧跟空白或字符串结束。
+	// 版本号带 -local / -dev / +build 等后缀的本地构建一律不接受。
+	fingerprintUserAgentPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+/\d+\.\d+\.\d+(\s|$)`)
+
+	// claudeCLIThirdPartyMarkerRegex 匹配 claude-desktop-3p 等第三方客户端标记，
+	// 这类标记不得持久化为 OAuth 账号指纹，也不应透传到 Anthropic 上游。
+	claudeCLIThirdPartyMarkerRegex = regexp.MustCompile(`(?i)\bclaude-(?:[a-z0-9]+-)+3p\b`)
+)
+
+const (
+	// claudeCLIUserAgentProduct 是官方 Claude Code CLI 的产品名（小写）。
+	claudeCLIUserAgentProduct = "claude-cli"
+	// maxFingerprintUserAgentLength 限制写入缓存的 User-Agent 长度。
+	maxFingerprintUserAgentLength = 256
+	// maxClaudeCLIMajorVersionSkew 是 claude-cli 主版本号相对 sub2api 自身伪装
+	// 版本（claude.CLIVersion()）允许的最大超前量。给足两个大版本的升级
+	// 窗口，同时挡掉 999 这类哨兵版本号。
+	maxClaudeCLIMajorVersionSkew = 2
+)
+
+// isAcceptableFingerprintUserAgent 校验用量查询从历史缓存读取的版本，不改变账号固定配置。
+func isAcceptableFingerprintUserAgent(ua string) bool {
+	ua = strings.TrimSpace(ua)
+	if ua == "" || len(ua) > maxFingerprintUserAgentLength {
+		return false
+	}
+	if !fingerprintUserAgentPattern.MatchString(ua) {
+		return false
+	}
+	if claudeCLIThirdPartyMarkerRegex.MatchString(ua) {
+		return false
+	}
+	// 非 claude-cli 产品不做版本区间约束：形态合法即可，避免误伤其他合法客户端。
+	if extractProduct(ua) != claudeCLIUserAgentProduct {
+		return true
+	}
+	major, _, _, ok := parseUserAgentVersion(ua)
+	if !ok {
+		return false
+	}
+	// 超前检查以运行期生效版本为基准（EffectiveCLIVersion）：同步跨大版本后，
+	// 若仍与静态基线比较会误拒客户端上报的新版本。
+	currentMajor, _, _, currentOK := parseUserAgentVersion(claudeCLIUserAgentProduct + "/" + claude.EffectiveCLIVersion())
+	if !currentOK {
+		return true
+	}
+	return major <= currentMajor+maxClaudeCLIMajorVersionSkew
+}
+
+// hasClaudeCLIThirdPartyMarker 判断 UA 是否携带 claude-*-3p 第三方标记。
+func hasClaudeCLIThirdPartyMarker(ua string) bool {
+	return claudeCLIThirdPartyMarkerRegex.MatchString(strings.TrimSpace(ua))
+}
+
+// sanitizeClaudeOAuthUserAgent 清理 OAuth 路径上的第三方标记 UA；版本号异常时回退默认 UA。
+func sanitizeClaudeOAuthUserAgent(ua string) string {
+	sanitized, _ := sanitizeClaudeOAuthUserAgentWithFallback(ua, claude.DefaultUserAgent())
+	return sanitized
+}
+
+// sanitizeClaudeOAuthUserAgentWithFallback 清理第三方标记 UA，版本号合法时保留原版本号并
+// 改写为标准 CLI 形态；形态异常或版本不合理时回退调用方传入的 fallbackUA 并返回 usedFallback=true。
+func sanitizeClaudeOAuthUserAgentWithFallback(ua, fallbackUA string) (string, bool) {
+	trimmed := strings.TrimSpace(ua)
+	if !claudeCLIThirdPartyMarkerRegex.MatchString(trimmed) {
+		return ua, false
+	}
+	if fingerprintUserAgentPattern.MatchString(trimmed) {
+		if version := ExtractCLIVersion(trimmed); version != "" {
+			candidate := claudeCLIUserAgentProduct + "/" + version + " (external, cli)"
+			if isAcceptableFingerprintUserAgent(candidate) {
+				return candidate, false
+			}
+		}
+	}
+	if fallbackUA != "" {
+		return fallbackUA, true
+	}
+	return claude.DefaultUserAgent(), true
+}
+
+// parseUserAgentVersion 解析user-agent版本号
+// 例如：claude-cli/2.1.2 -> (2, 1, 2)
+func parseUserAgentVersion(ua string) (major, minor, patch int, ok bool) {
+	// 匹配 xxx/x.y.z 格式
+	matches := userAgentVersionRegex.FindStringSubmatch(ua)
+	if len(matches) != 4 {
+		return 0, 0, 0, false
+	}
+	major, _ = strconv.Atoi(matches[1])
+	minor, _ = strconv.Atoi(matches[2])
+	patch, _ = strconv.Atoi(matches[3])
+	return major, minor, patch, true
+}
+
+// extractProduct 提取 User-Agent 中 "/" 前的产品名
+// 例如：claude-cli/2.1.22 (external, cli) -> "claude-cli"
+func extractProduct(ua string) string {
+	if idx := strings.Index(ua, "/"); idx > 0 {
+		return strings.ToLower(ua[:idx])
+	}
+	return ""
+}
 
 // defaultFingerprint 从同一份固定版本头部生成账号环境，避免 SDK 与运行时配置漂移。
 func defaultFingerprint() Fingerprint {

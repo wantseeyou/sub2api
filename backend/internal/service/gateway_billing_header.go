@@ -1,13 +1,11 @@
 package service
 
 import (
-	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 // ccVersionInBillingRe matches the semver part of cc_version (X.Y.Z).
@@ -44,7 +42,7 @@ func syncBillingHeaderVersion(body []byte, userAgent string, c *gin.Context) []b
 		return body
 	}
 
-	systemResult := gjson.GetBytes(body, "system")
+	systemResult := parseRawJSONView(body).Get("system")
 	if !systemResult.Exists() || !systemResult.IsArray() {
 		return body
 	}
@@ -53,7 +51,7 @@ func syncBillingHeaderVersion(body []byte, userAgent string, c *gin.Context) []b
 	// The fingerprint depends only on the original messages and version, so it
 	// is the same for every billing block. Compute it lazily, at most once.
 	fingerprintedReplacement := ""
-	idx := 0
+	var edits []jsonSpanEdit
 	systemResult.ForEach(func(_, item gjson.Result) bool {
 		text := item.Get("text")
 		if text.Exists() && text.Type == gjson.String &&
@@ -73,14 +71,15 @@ func syncBillingHeaderVersion(body []byte, userAgent string, c *gin.Context) []b
 			newText = ccVersionInBillingRe.ReplaceAllString(newText, replacement)
 			newText = ccEntrypointInBillingRe.ReplaceAllString(newText, "cc_entrypoint=cli")
 			if newText != text.String() {
-				if updated, err := sjson.SetBytes(body, fmt.Sprintf("system.%d.text", idx), newText); err == nil {
-					body = updated
+				if edit, ok := newJSONSpanEdit(text, string(appendSJSONString(nil, newText))); ok {
+					edits = append(edits, edit)
 				}
 			}
 		}
-		idx++
 		return true
 	})
-
+	if out, ok := applyJSONSpanEdits(body, edits); ok {
+		return out
+	}
 	return body
 }

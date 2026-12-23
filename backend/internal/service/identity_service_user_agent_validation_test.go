@@ -56,9 +56,15 @@ func TestGetOrCreateFingerprintPinsClientUserAgent(t *testing.T) {
 		ua   string
 	}{
 		{"official_cli", "claude-cli/2.1.220 (external, cli)"},
+		{"first_party_vscode", "claude-cli/2.1.220 (external, claude-vscode)"},
 		{"official_cli_no_meta", "claude-cli/2.1.220"},
 		{"next_major_cannot_override_pin", "claude-cli/4.0.0 (external, cli)"},
 		{"other_product_valid_form", "some-sdk/1.2.3 (node)"},
+
+		// 第三方客户端标记：不得作为 OAuth 账号持久指纹写入。
+		{"desktop_3p", "claude-cli/2.1.330 (external, claude-desktop-3p, agent-sdk/0.3.330)"},
+		{"desktop_3p_product", "claude-desktop-3p/2.1.330 (external, cli)"},
+		{"vscode_3p_upper", "claude-cli/2.1.330 (external, CLAUDE-VSCODE-3P)"},
 
 		// 本地/开发构建：版本号后带后缀，正是 #5254 的毒化 UA 形态。
 		{"local_build_suffix", "claude-cli/999.0.0-local (undefined, cli)"},
@@ -230,4 +236,72 @@ func TestGetOrCreateFingerprintMissingUserAgentKeepsDefault(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, defaultFingerprint().UserAgent, fp.UserAgent)
+}
+
+// 第三方标记 UA（如 claude-desktop-3p）在首次创建、版本升级与存量缓存读取三条路径上均不得持久化。
+func TestGetOrCreateFingerprintRejectsAndHealsThirdPartyUserAgent(t *testing.T) {
+	// 版本取 2.9.0（高于 CLICurrentVersion），保证升级用例长期有效、不会随内置版本递增失效。
+	const desktop3pUA = "claude-cli/2.9.0 (external, claude-desktop-3p, agent-sdk/0.3.330)"
+
+	t.Run("create_falls_back_to_default", func(t *testing.T) {
+		cache := &stubIdentityCache{}
+		svc := NewIdentityService(cache)
+
+		fp, err := svc.GetOrCreateFingerprint(context.Background(), 1, headersWithUA(desktop3pUA))
+		require.NoError(t, err)
+		require.Equal(t, defaultFingerprint().UserAgent, fp.UserAgent)
+		require.NotContains(t, cache.lastSet.UserAgent, "claude-desktop-3p")
+	})
+
+	t.Run("upgrade_does_not_overwrite_healthy_cache", func(t *testing.T) {
+		healthy := defaultFingerprint()
+		healthy.ClientID = "cid-1"
+		healthy.UpdatedAt = time.Now().Unix()
+		cache := &stubIdentityCache{fingerprint: &healthy}
+		svc := NewIdentityService(cache)
+
+		fp, err := svc.GetOrCreateFingerprint(context.Background(), 1, headersWithUA(desktop3pUA))
+		require.NoError(t, err)
+		require.Equal(t, healthy.UserAgent, fp.UserAgent)
+		require.Zero(t, cache.setCalls)
+	})
+
+	t.Run("heals_previously_poisoned_cache", func(t *testing.T) {
+		cache := &stubIdentityCache{fingerprint: &Fingerprint{
+			UserAgent: desktop3pUA,
+			ClientID:  "cid-1",
+			UpdatedAt: time.Now().Unix(),
+		}}
+		svc := NewIdentityService(cache)
+
+		fp, err := svc.GetOrCreateFingerprint(context.Background(), 1, headersWithUA(desktop3pUA))
+		require.NoError(t, err)
+		require.Equal(t, defaultFingerprint().UserAgent, fp.UserAgent)
+		require.Equal(t, 1, cache.setCalls)
+		require.Equal(t, "cid-1", fp.ClientID)
+	})
+}
+
+// sanitizeClaudeOAuthUserAgent 保留合法版本号、去除 -3p 标记；遇到本地构建后缀或哨兵版本时回退默认 UA。
+func TestSanitizeClaudeOAuthUserAgent(t *testing.T) {
+	require.Equal(t,
+		"claude-cli/2.1.330 (external, cli)",
+		sanitizeClaudeOAuthUserAgent("claude-cli/2.1.330 (external, claude-desktop-3p, agent-sdk/0.3.330)"),
+	)
+	require.Equal(t,
+		claude.DefaultUserAgent(),
+		sanitizeClaudeOAuthUserAgent("claude-cli/2.1.330-local (external, claude-desktop-3p)"),
+	)
+	require.Equal(t,
+		claude.DefaultUserAgent(),
+		sanitizeClaudeOAuthUserAgent("claude-cli/999.0.0 (external, claude-desktop-3p)"),
+	)
+	require.Equal(t,
+		claude.DefaultUserAgent(),
+		sanitizeClaudeOAuthUserAgent("claude-desktop-3p/2.1.330 (external, cli)"),
+	)
+	require.Equal(t,
+		"claude-cli/2.1.330 (external, claude-vscode)",
+		sanitizeClaudeOAuthUserAgent("claude-cli/2.1.330 (external, claude-vscode)"),
+	)
 }

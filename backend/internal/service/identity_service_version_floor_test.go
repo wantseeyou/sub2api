@@ -15,6 +15,7 @@ func TestGetOrCreateFingerprintPinsCachedUserAgent(t *testing.T) {
 	for _, ua := range []string{
 		"claude-cli/2.1.220 (external, cli)",
 		"claude-cli/2.1.100 (external, claude-desktop-3p, agent-sdk/0.3.100)",
+		"claude-cli/2.1.75 (external, claude-vscode)",
 		claude.DefaultUserAgent(),
 		"claude-cli/2.9.0 (external, cli)",
 		"opencode/1.2.3 (external, cli)",
