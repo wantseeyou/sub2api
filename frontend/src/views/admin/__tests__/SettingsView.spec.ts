@@ -1605,6 +1605,40 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(payload.grok_cross_client_model_map_enabled).toBe(false);
   });
 
+  it("loads and saves a shared Codex HTTP and WS limit in MiB", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      codex_max_body_size_mib: 96,
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+
+    const input = wrapper.get("#codex-max-body-size");
+    expect((input.element as HTMLInputElement).value).toBe("96");
+    await input.setValue("32");
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings.mock.calls.at(-1)?.[0]).toMatchObject({
+      codex_max_body_size_mib: 32,
+    });
+  });
+
+  it("defaults to 64 MiB and blocks invalid Codex limits before saving", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+    const input = wrapper.get("#codex-max-body-size");
+    expect((input.element as HTMLInputElement).value).toBe("64");
+    for (const value of ["", "0", "1.5", "257"]) {
+      await input.setValue(value);
+      await wrapper.find("form").trigger("submit.prevent");
+      await flushPromises();
+      expect(showError).toHaveBeenLastCalledWith("admin.settings.gatewayForwarding.codexMaxBodySizeInvalid");
+    }
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+
   it("loads and saves the OpenAI Responses first-token metric mode", async () => {
     getSettings.mockResolvedValueOnce({
       ...baseSettingsResponse,

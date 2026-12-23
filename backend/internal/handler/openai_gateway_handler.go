@@ -3087,6 +3087,12 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	}
 
 	clientReadLimit := service.ResolveOpenAIWSClientReadLimitBytes(h.cfg)
+	if pkghttputil.RequestBodyLimitFromContext(clientLifecycleCtx) > 0 &&
+		(h.cfg == nil || h.cfg.Gateway.OpenAIWS.ClientReadLimitBytes <= 0 || h.cfg.Gateway.OpenAIWS.ClientReadLimitBytesDefaulted) {
+		// Codex 按握手值决定是否发送，公布普通请求上限会让大体积 V2 在客户端就改走 HTTP。
+		// 仅替换内置默认值，显式配置的 WS 硬上限仍对所有消息生效。
+		clientReadLimit = service.MaxCodexBodySizeMiB << 20
+	}
 	service.SetOpenAIWSClientMaxMessageBytesHeader(c.Writer.Header(), clientReadLimit)
 	wsConn, err := coderws.Accept(c.Writer, c.Request, &coderws.AcceptOptions{
 		CompressionMode: coderws.CompressionContextTakeover,

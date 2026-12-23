@@ -19,11 +19,24 @@ const (
 	requestBodyReadInitCap    = 512
 	requestBodyReadMaxInitCap = 1 << 20
 	jsonUTF8BOMLen            = 3
-	// maxDecompressedBodySize limits the decompressed request body to 64 MB
-	// to prevent decompression bomb attacks.
+	// 未由入口指定解压上限时仍限制为 64 MiB，避免压缩数据无限膨胀。
 	maxDecompressedBodySize  = 64 << 20
 	maxRequestZstdWindowSize = 8 << 20
 )
+
+// requestBodyLimitKey 在入口、预读解压和 WS 握手间传递本次请求独有的限制。
+type requestBodyLimitKey struct{}
+
+// WithRequestBodyLimit 为当前请求指定额外的字节上限，不改变其他请求的读取策略。
+func WithRequestBodyLimit(ctx context.Context, bytes int64) context.Context {
+	return context.WithValue(ctx, requestBodyLimitKey{}, bytes)
+}
+
+// RequestBodyLimitFromContext 返回入口指定的字节上限，未指定时返回 0。
+func RequestBodyLimitFromContext(ctx context.Context) int64 {
+	limit, _ := ctx.Value(requestBodyLimitKey{}).(int64)
+	return limit
+}
 
 // PrereadBody 回填已读取完成的请求体：作为 io.ReadCloser 可被再次顺序消费
 // （multipart 流式解析），同时暴露 Bytes() 让 ReadRequestBodyWithPrealloc
@@ -264,13 +277,18 @@ func decompressRequestBodyWithBudget(ctx context.Context, encoding string, raw [
 	default:
 		return requestBodyBuffer{}, errors.New("unsupported Content-Encoding")
 	}
-	decoded, err := readRequestBodyChunksWithBudget(ctx, io.LimitReader(reader, maxDecompressedBodySize+1), requestBodyReadInitCap, -1)
+	// Codex 入口已结合网关硬上限确定大小；其余请求仍沿用原有解压保护。
+	limit := RequestBodyLimitFromContext(ctx)
+	if limit <= 0 {
+		limit = maxDecompressedBodySize
+	}
+	decoded, err := readRequestBodyChunksWithBudget(ctx, io.LimitReader(reader, limit+1), requestBodyReadInitCap, -1)
 	if err != nil {
 		return requestBodyBuffer{}, err
 	}
-	if len(decoded.data) > maxDecompressedBodySize {
+	if int64(len(decoded.data)) > limit {
 		decoded.release(ctx)
-		return requestBodyBuffer{}, &http.MaxBytesError{Limit: maxDecompressedBodySize}
+		return requestBodyBuffer{}, &http.MaxBytesError{Limit: limit}
 	}
 	return decoded, nil
 }

@@ -653,6 +653,9 @@ export default {
         claudeCodeVersionAutoSyncHint: 'Checks official releases every hour. The outbound version stays pinned to 2.1.299 regardless of newer releases. Disabling this stops the checks.',
         claudeCodeVersionSyncedValue: 'Currently synced: {version}',
         codexHardeningTitle: "Codex Settings",
+        codexMaxBodySize: "Request size limit",
+        codexMaxBodySizeHint: "Limits Codex HTTP request bodies and individual WebSocket messages, except /responses/compact and V2 compaction requests. Default: 64 MiB. Range: 1–256 MiB. Reconnect WebSockets to apply changes.",
+        codexMaxBodySizeInvalid: "Enter a whole number from 1 to 256 MiB for the Codex request size limit.",
         codexClientRestrictionTitle: "Codex client restriction",
         codexHardeningDesc:
           "Only affects OpenAI OAuth accounts with 'Codex official clients only' enabled (global). Beyond User-Agent/Originator, harden the decision with a version range, an engine-fingerprint gate, and black/whitelists.",

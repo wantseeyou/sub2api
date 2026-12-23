@@ -264,6 +264,8 @@ type UpdateSettingsRequest struct {
 	ClaudeCodeClientVersion                *string `json:"claude_code_client_version"`
 	ClaudeCodeVersionAutoSyncEnabled       *bool   `json:"claude_code_version_auto_sync_enabled"`
 
+	CodexMaxBodySizeMiB int `json:"codex_max_body_size_mib"` // Codex 常规请求体或单条 WS 消息的上限（MiB），省略时保留现值。
+
 	// codex_cli_only 加固（global-only）
 	MinCodexVersion                      string `json:"min_codex_version"`
 	MaxCodexVersion                      string `json:"max_codex_version"`
@@ -532,6 +534,13 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	// 省略排行榜开关时保留内存中的现值，使设置审计与未写入该字段的数据库行为一致。
 	if _, sent := sentFields[service.SettingKeyUsageLeaderboardEnabled]; !sent {
 		req.UsageLeaderboardEnabled = previousSettings.UsageLeaderboardEnabled
+	}
+	if _, sent := sentFields[service.SettingKeyCodexMaxBodySizeMiB]; !sent {
+		req.CodexMaxBodySizeMiB = previousSettings.CodexMaxBodySizeMiB
+	} else if req.CodexMaxBodySizeMiB == 0 {
+		// 显式的 0 或 null 不是省略字段，不能静默保留旧值。
+		response.BadRequest(c, "codex_max_body_size_mib must be a positive integer")
+		return
 	}
 
 	// totp_enabled 是值类型。省略时持久化层会跳过该键，审计也应使用原值，
@@ -1838,6 +1847,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.ClaudeCodeVersionAutoSyncEnabled
 		}(),
+		CodexMaxBodySizeMiB:   req.CodexMaxBodySizeMiB,
 		MinCodexVersion:       strings.TrimSpace(req.MinCodexVersion),
 		MaxCodexVersion:       strings.TrimSpace(req.MaxCodexVersion),
 		CodexCLIOnlyBlacklist: strings.TrimSpace(req.CodexCLIOnlyBlacklist),
@@ -2440,6 +2450,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		ClaudeCodeClientVersion:                                updatedSettings.ClaudeCodeClientVersion,
 		ClaudeCodeClientVersionSynced:                          updatedSettings.ClaudeCodeClientVersionSynced,
 		ClaudeCodeVersionAutoSyncEnabled:                       updatedSettings.ClaudeCodeVersionAutoSyncEnabled,
+		CodexMaxBodySizeMiB:                                    updatedSettings.CodexMaxBodySizeMiB,
 		MinCodexVersion:                                        updatedSettings.MinCodexVersion,
 		MaxCodexVersion:                                        updatedSettings.MaxCodexVersion,
 		CodexCLIOnlyBlacklist:                                  updatedSettings.CodexCLIOnlyBlacklist,

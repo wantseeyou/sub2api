@@ -505,6 +505,13 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	updates[SettingKeyClaudeCodeVersionAutoSyncEnabled] = strconv.FormatBool(settings.ClaudeCodeVersionAutoSyncEnabled)
 	// SettingKeyClaudeCodeClientVersionSynced 由自动同步任务独占写入，此处不得覆盖，
 	// 否则面板保存会把同步结果清空。
+	// 兼容尚未提供此字段的内部调用方；管理接口会拒绝显式提交的零值。
+	if settings.CodexMaxBodySizeMiB != 0 {
+		if settings.CodexMaxBodySizeMiB < 1 || settings.CodexMaxBodySizeMiB > MaxCodexBodySizeMiB {
+			return nil, infraerrors.BadRequest("INVALID_CODEX_BODY_SIZE", fmt.Sprintf("codex_max_body_size_mib must be between 1 and %d", MaxCodexBodySizeMiB))
+		}
+		updates[SettingKeyCodexMaxBodySizeMiB] = strconv.Itoa(settings.CodexMaxBodySizeMiB)
+	}
 	// codex_cli_only 加固
 	updates[SettingKeyMinCodexVersion] = strings.TrimSpace(settings.MinCodexVersion)
 	updates[SettingKeyMaxCodexVersion] = strings.TrimSpace(settings.MaxCodexVersion)
@@ -746,6 +753,15 @@ func (s *SettingService) refreshCachedSettings(settings *SystemSettings) {
 		s.openAIQuotaAutomationCache.Store(nil)
 	}
 	s.openAIQuotaAutomationMu.Unlock()
+
+	if settings.CodexMaxBodySizeMiB > 0 {
+		s.codexBodyLimitMu.Lock()
+		s.codexBodyLimitCache.Store(&cachedCodexBodyLimit{
+			bytes:     int64(settings.CodexMaxBodySizeMiB) << 20,
+			expiresAt: time.Now().Add(gatewayForwardingCacheTTL),
+		})
+		s.codexBodyLimitMu.Unlock()
+	}
 
 	// 先使 inflight singleflight 失效，再刷新缓存，缩小旧值覆盖新值的竞态窗口
 	versionBoundsSF.Forget("version_bounds")
