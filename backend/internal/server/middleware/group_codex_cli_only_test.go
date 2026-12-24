@@ -88,7 +88,7 @@ func TestGroupCodexCLIOnly(t *testing.T) {
 			require.Equal(t, tt.want == 204, called)
 			if tt.want == 403 {
 				require.Equal(t, IngressRejectCodexClientNotAllowed, rejection)
-				require.Contains(t, w.Body.String(), codexCLIAndDesktopOnlyMessage)
+				require.Contains(t, w.Body.String(), "This group only allows Codex CLI and Codex Desktop")
 				if tt.path == "/v1/responses" {
 					require.Contains(t, w.Body.String(), `"code":"`)
 				}

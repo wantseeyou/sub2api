@@ -12,8 +12,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const codexCLIAndDesktopOnlyMessage = "This group only allows Codex CLI and Codex Desktop"
-
 // GroupCodexCLIOnly 在路由改写和账号调度前执行分组客户端准入，覆盖所有上游凭证和 WebSocket 升级。
 func GroupCodexCLIOnly(settings *service.SettingService) gin.HandlerFunc {
 	return func(c *gin.Context) {
