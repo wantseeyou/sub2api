@@ -388,6 +388,12 @@ func TestAPIContracts(t *testing.T) {
 						"video_rate_independent": false,
 						"video_rate_multiplier": 0,
 						"claude_code_only": false,
+						"codex_cli_only": false,
+						"codex_client_policy": {
+							"min_cli_version": "",
+							"min_desktop_version": "",
+							"allow_app_server_clients": false
+						},
 						"allow_messages_dispatch": false,
 						"allow_live": false,
 						"fallback_group_id": null,
