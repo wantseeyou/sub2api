@@ -630,6 +630,9 @@ export interface Group {
   peak_rate_multiplier: number
   // Claude Code 客户端限制
   claude_code_only: boolean
+  // 分组 Codex 客户端准入；默认只允许 CLI/桌面，可显式放行 app-server。
+  codex_cli_only?: boolean
+  codex_client_policy?: GroupCodexClientPolicy
   fallback_group_id: number | null
   fallback_group_id_on_invalid_request: number | null
   // OpenAI Messages 调度开关（用户侧需要此字段判断是否展示 Claude Code 教程）
@@ -643,6 +646,16 @@ export interface Group {
   created_at: string
   updated_at: string
 }
+
+// GroupCodexClientPolicy 分别限制 CLI 内核与桌面 App 版本，不按操作系统区别对待。
+export interface GroupCodexClientPolicy {
+  mode?: 'inherit' | 'override' // 缺省兼容旧响应；新分组继承，旧非默认策略保留独立覆盖。
+  min_cli_version: string // CLI 与 app-server 内核最低版本，空表示不设下限。
+  min_desktop_version: string // 桌面 App 最低版本，不是 0.xxx 的内核版本。
+  allow_app_server_clients: boolean // 是否额外允许内嵌 Codex 内核的集成客户端。
+}
+
+export type CodexClientDefaults = Pick<GroupCodexClientPolicy, 'min_cli_version' | 'min_desktop_version' | 'allow_app_server_clients'>
 
 export interface AdminGroup extends Group {
   // 管理端的 name / description 始终是原字段，各语言译文另放在 i18n 里
@@ -861,6 +874,8 @@ export interface CreateGroupRequest {
   profit_min_margin?: number
   profit_safety_buffer?: number
   claude_code_only?: boolean
+  codex_cli_only?: boolean
+  codex_client_policy?: GroupCodexClientPolicy
   fallback_group_id?: number | null
   fallback_group_id_on_invalid_request?: number | null
   mcp_xml_inject?: boolean
@@ -931,6 +946,8 @@ export interface UpdateGroupRequest {
   profit_min_margin?: number
   profit_safety_buffer?: number
   claude_code_only?: boolean
+  codex_cli_only?: boolean
+  codex_client_policy?: GroupCodexClientPolicy
   fallback_group_id?: number | null
   fallback_group_id_on_invalid_request?: number | null
   mcp_xml_inject?: boolean

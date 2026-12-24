@@ -1251,6 +1251,28 @@ export default {
         fallbackHint: 'Non-Claude Code requests will use this group. Leave empty to reject directly.',
         noFallback: 'No Fallback (Reject)'
       },
+      codexClientOnly: {
+        defaultsTitle: 'Codex default rules',
+        defaultsHint: 'Applies only to groups with client restrictions enabled and inheritance selected. Does not enable restrictions on any group. Saved rules apply immediately on this instance and within 60 seconds on other instances; reconnect existing WebSockets.',
+        defaultsLoadFailed: 'Failed to load Codex default rules',
+        defaultsSaveFailed: 'Failed to save Codex default rules',
+        defaultsSaved: 'Codex default rules saved',
+        defaultsUnavailable: 'Default rules are unavailable. Refresh to retry.',
+        ruleSource: 'Rule source',
+        inherit: 'Inherit default rules',
+        override: 'Override for this group',
+        inheritHint: 'Updates to default rules apply to this group automatically.',
+        noMinimum: 'No minimum',
+        title: 'Codex client restriction',
+        hint: 'Allows CLI and Desktop by default. Applies to both OAuth and API key upstream accounts, without filtering macOS, Windows, or Linux.',
+        minCliVersion: 'Minimum CLI / Core version',
+        minCliVersionHint: 'For example, 0.178.0. Also applies to approved app-server cores. Leave blank for no minimum.',
+        minDesktopVersion: 'Minimum Desktop App version',
+        minDesktopVersionHint: 'For example, 26.1223.1, not the 0.xxx Core version. Leave blank for no minimum.',
+        allowAppServer: 'Also allow app-server clients',
+        allowAppServerHint: 'Allows extensions, SDKs, and third-party clients that pass Core identity and engine fingerprint checks. Disabled by default.',
+        sharedRulesHint: 'Inference requests use the system fingerprint and blacklist rules. Versions and app-server access follow the rule source selected above. Existing WebSocket sessions must reconnect.'
+      },
       openaiMessages: {
         title: 'OpenAI Messages Dispatch',
         allowDispatch: 'Allow /v1/messages dispatch',

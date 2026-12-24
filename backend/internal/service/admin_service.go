@@ -283,8 +283,10 @@ type CreateGroupInput struct {
 	AudioRealtimePricePerMin     *float64
 	AudioTTSPricePerMillionChars *float64
 	AudioSTTPricePerHour         *float64
-	ClaudeCodeOnly               bool   // 仅允许 Claude Code 客户端
-	FallbackGroupID              *int64 // 降级分组 ID
+	ClaudeCodeOnly               bool                   // 仅允许 Claude Code 客户端
+	CodexCLIOnly                 bool                   // 仅允许 Codex CLI 和桌面版，与上游凭证类型无关
+	CodexClientPolicy            GroupCodexClientPolicy // 分组内的客户端版本与 app-server 准入策略。
+	FallbackGroupID              *int64                 // 降级分组 ID
 	// 无效请求兜底分组 ID（仅 anthropic 平台使用）
 	FallbackGroupIDOnInvalidRequest *int64
 	// 模型路由配置（仅 anthropic 平台使用）
@@ -368,8 +370,10 @@ type UpdateGroupInput struct {
 	AudioRealtimePricePerMin     *float64
 	AudioTTSPricePerMillionChars *float64
 	AudioSTTPricePerHour         *float64
-	ClaudeCodeOnly               *bool  // 仅允许 Claude Code 客户端
-	FallbackGroupID              *int64 // 降级分组 ID
+	ClaudeCodeOnly               *bool                   // 仅允许 Claude Code 客户端
+	CodexCLIOnly                 *bool                   // nil 保持原值；false 关闭分组客户端限制
+	CodexClientPolicy            *GroupCodexClientPolicy // nil 保持策略；显式空对象清除版本下限与 app-server 放行。
+	FallbackGroupID              *int64                  // 降级分组 ID
 	// 无效请求兜底分组 ID（仅 anthropic 平台使用）
 	FallbackGroupIDOnInvalidRequest *int64
 	// 模型路由配置（仅 anthropic 平台使用）

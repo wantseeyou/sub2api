@@ -12,6 +12,8 @@ const {
   getUsageSummary,
   getCapacitySummary,
   getLiveCapability,
+  getCodexClientDefaults,
+  updateCodexClientDefaults,
   createGroup,
   updateGroup,
 } = vi.hoisted(() => ({
@@ -20,6 +22,8 @@ const {
   getUsageSummary: vi.fn(),
   getCapacitySummary: vi.fn(),
   getLiveCapability: vi.fn(),
+  getCodexClientDefaults: vi.fn(),
+  updateCodexClientDefaults: vi.fn(),
   createGroup: vi.fn(),
   updateGroup: vi.fn(),
 }));
@@ -33,6 +37,8 @@ vi.mock("@/api/admin", () => ({
       getUsageSummary,
       getCapacitySummary,
       getLiveCapability,
+      getCodexClientDefaults,
+      updateCodexClientDefaults,
       create: createGroup,
       update: updateGroup,
       delete: vi.fn(),
@@ -237,6 +243,10 @@ describe("GroupsView OpenAI forced service tier", () => {
     getUsageSummary.mockReset();
     getCapacitySummary.mockReset();
     getLiveCapability.mockReset();
+    getCodexClientDefaults.mockReset();
+    updateCodexClientDefaults.mockReset();
+    getCodexClientDefaults.mockResolvedValue({ min_cli_version: "0.179.0", min_desktop_version: "26.1223.1", allow_app_server_clients: false });
+    updateCodexClientDefaults.mockImplementation(async (value) => value);
     createGroup.mockReset();
     updateGroup.mockReset();
 
@@ -253,6 +263,22 @@ describe("GroupsView OpenAI forced service tier", () => {
     expect(isOn(wrapper, "fast")).toBe(false);
     expect(isOn(wrapper, "ultrafast")).toBe(false);
 
+    wrapper.unmount();
+  });
+
+  it("saves unified defaults once without updating groups or enabling their restrictions", async () => {
+    const wrapper = await openEditDialog({ ...sourceGroup, codex_cli_only: true });
+    expect(wrapper.get('[data-testid="edit-codex-policy-mode"]').element).toHaveProperty('value', 'inherit');
+    expect(wrapper.get('[data-testid="edit-codex-inherited-rules"]').text()).toContain('0.179.0');
+    await wrapper.get('[data-testid="codex-defaults-open"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="defaults-codex-min-cli-version"]').setValue('0.180.0');
+    await wrapper.get('#codex-defaults-form').trigger('submit');
+    await flushPromises();
+    expect(updateCodexClientDefaults).toHaveBeenCalledWith({ min_cli_version: '0.180.0', min_desktop_version: '26.1223.1', allow_app_server_clients: false });
+    expect(updateGroup).not.toHaveBeenCalled();
+    expect(wrapper.get('[data-testid="edit-codex-inherited-rules"]').text()).toContain('0.180.0');
+    expect(await submit(wrapper)).toMatchObject({ codex_cli_only: true, codex_client_policy: { mode: 'inherit' } });
     wrapper.unmount();
   });
 
@@ -323,5 +349,63 @@ describe("GroupsView OpenAI forced service tier", () => {
     });
 
     wrapper.unmount();
+  });
+
+  describe("Codex CLI and Desktop group admission", () => {
+    it("defaults an older group without the new field to off", async () => {
+      const wrapper = await openEditDialog(sourceGroup);
+      expect(wrapper.get('[data-testid="edit-codex-cli-only"]').attributes("aria-checked")).toBe("false");
+      expect(await submit(wrapper)).toMatchObject({ codex_cli_only: false });
+      wrapper.unmount();
+    });
+
+    it.each([true, false])("loads and saves the group policy %s", async (enabled) => {
+      const wrapper = await openEditDialog({ ...sourceGroup, codex_cli_only: enabled });
+      const control = wrapper.get('[data-testid="edit-codex-cli-only"]');
+      expect(control.attributes("aria-checked")).toBe(String(enabled));
+      await control.trigger("click");
+      expect(await submit(wrapper)).toMatchObject({ codex_cli_only: !enabled });
+      wrapper.unmount();
+    });
+
+    it("exposes the same policy for a composite group", async () => {
+      const wrapper = await openEditDialog({ ...sourceGroup, platform: "composite", codex_cli_only: true });
+      expect(wrapper.get('[data-testid="edit-codex-cli-only"]').attributes("aria-checked")).toBe("true");
+      expect(await submit(wrapper)).toMatchObject({ codex_cli_only: true, platform: "composite" });
+      wrapper.unmount();
+    });
+
+    it("saves CLI, Desktop App and app-server settings as one group policy", async () => {
+      const wrapper = await openEditDialog({ ...sourceGroup, codex_cli_only: true });
+      await wrapper.get('[data-testid="edit-codex-policy-mode"]').setValue("override");
+      await wrapper.get('[data-testid="edit-codex-min-cli-version"]').setValue('0.178.0');
+      await wrapper.get('[data-testid="edit-codex-min-desktop-version"]').setValue('26.1223.1');
+      await wrapper.get('[data-testid="edit-codex-allow-app-server"]').trigger('click');
+      expect(await submit(wrapper)).toMatchObject({
+        codex_cli_only: true,
+        codex_client_policy: { min_cli_version: '0.178.0', min_desktop_version: '26.1223.1', allow_app_server_clients: true },
+      });
+      wrapper.unmount();
+    });
+
+    it("creates an opted-in group and resets the next draft to off", async () => {
+      createGroup.mockResolvedValue({});
+      listGroups.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, pages: 1 });
+      const wrapper = mountView();
+      await flushPromises();
+      await wrapper.get('[data-tour="groups-create-btn"]').trigger("click");
+      await flushPromises();
+      const control = wrapper.get('[data-testid="create-codex-cli-only"]');
+      expect(control.attributes("aria-checked")).toBe("false");
+      await control.trigger("click");
+      await wrapper.get('[data-tour="group-form-name"]').setValue("Codex clients");
+      await wrapper.get('#create-group-form').trigger("submit");
+      await flushPromises();
+      expect(createGroup).toHaveBeenCalledWith(expect.objectContaining({ codex_cli_only: true }));
+      await wrapper.get('[data-tour="groups-create-btn"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.get('[data-testid="create-codex-cli-only"]').attributes("aria-checked")).toBe("false");
+      wrapper.unmount();
+    });
   });
 });

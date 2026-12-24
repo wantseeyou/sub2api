@@ -13,6 +13,7 @@ import (
 
 type OpenAIMessagesDispatchModelConfig = domain.OpenAIMessagesDispatchModelConfig
 type GroupCodexModelsManifestConfig = domain.GroupCodexModelsManifestConfig
+type GroupCodexClientPolicy = domain.GroupCodexClientPolicy
 type ReasoningEffortMapping = domain.ReasoningEffortMapping
 
 type Group struct {
@@ -81,6 +82,10 @@ type Group struct {
 	// Claude Code 客户端限制
 	ClaudeCodeOnly  bool
 	FallbackGroupID *int64
+	// CodexCLIOnly 在账号调度前启用分组客户端准入，默认 CLI/桌面，额外类型由 CodexClientPolicy 控制。
+	CodexCLIOnly bool
+	// CodexClientPolicy 仅在 CodexCLIOnly 开启时生效，分别约束 CLI 内核与桌面 App。
+	CodexClientPolicy GroupCodexClientPolicy
 	// 无效请求兜底分组（仅 anthropic 平台使用）
 	FallbackGroupIDOnInvalidRequest *int64
 

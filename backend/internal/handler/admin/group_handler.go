@@ -198,38 +198,40 @@ type CreateGroupRequest struct {
 	LongContextPricingEnabled bool                          `json:"long_context_pricing_enabled"`
 	ModelPricing              []service.ChannelModelPricing `json:"model_pricing"`
 	// 图片生成计费配置（antigravity 和 gemini 平台使用，负数表示清除配置）
-	AllowImageGeneration            bool                          `json:"allow_image_generation"`
-	AllowBatchImageGeneration       bool                          `json:"allow_batch_image_generation"`
-	ImageCountBilling               bool                          `json:"image_count_billing"`
-	ImageRateIndependent            bool                          `json:"image_rate_independent"`
-	ImageRateMultiplier             *float64                      `json:"image_rate_multiplier"`
-	BatchImageDiscountMultiplier    *float64                      `json:"batch_image_discount_multiplier"`
-	BatchImageHoldMultiplier        *float64                      `json:"batch_image_hold_multiplier"`
-	VideoRateIndependent            bool                          `json:"video_rate_independent"`
-	VideoRateMultiplier             *float64                      `json:"video_rate_multiplier"`
-	PeakRateEnabled                 bool                          `json:"peak_rate_enabled"`
-	PeakStart                       string                        `json:"peak_start"`
-	PeakEnd                         string                        `json:"peak_end"`
-	PeakRateMultiplier              *float64                      `json:"peak_rate_multiplier"`
-	ProfitControlEnabled            bool                          `json:"profit_control_enabled"`
-	ProfitMinMargin                 *float64                      `json:"profit_min_margin"`
-	ProfitSafetyBuffer              *float64                      `json:"profit_safety_buffer"`
-	ImagePrice1K                    *float64                      `json:"image_price_1k"`
-	ImagePrice2K                    *float64                      `json:"image_price_2k"`
-	ImagePrice4K                    *float64                      `json:"image_price_4k"`
-	ImagePrice8K                    *float64                      `json:"image_price_8k"`
-	VideoPrice480P                  *float64                      `json:"video_price_480p"`
-	VideoPrice720P                  *float64                      `json:"video_price_720p"`
-	VideoPrice1080P                 *float64                      `json:"video_price_1080p"`
-	VideoModelPrices                map[string]map[string]float64 `json:"video_model_prices,omitempty"`
-	WebSearchPricePerCall           *float64                      `json:"web_search_price_per_call"`
-	SearchPricePer1k                *float64                      `json:"search_price_per_1k"`
-	AudioRealtimePricePerMin        *float64                      `json:"audio_realtime_price_per_min"`
-	AudioTtsPricePerMillionChars    *float64                      `json:"audio_tts_price_per_million_chars"`
-	AudioSttPricePerHour            *float64                      `json:"audio_stt_price_per_hour"`
-	ClaudeCodeOnly                  bool                          `json:"claude_code_only"`
-	FallbackGroupID                 *int64                        `json:"fallback_group_id"`
-	FallbackGroupIDOnInvalidRequest *int64                        `json:"fallback_group_id_on_invalid_request"`
+	AllowImageGeneration            bool                           `json:"allow_image_generation"`
+	AllowBatchImageGeneration       bool                           `json:"allow_batch_image_generation"`
+	ImageCountBilling               bool                           `json:"image_count_billing"`
+	ImageRateIndependent            bool                           `json:"image_rate_independent"`
+	ImageRateMultiplier             *float64                       `json:"image_rate_multiplier"`
+	BatchImageDiscountMultiplier    *float64                       `json:"batch_image_discount_multiplier"`
+	BatchImageHoldMultiplier        *float64                       `json:"batch_image_hold_multiplier"`
+	VideoRateIndependent            bool                           `json:"video_rate_independent"`
+	VideoRateMultiplier             *float64                       `json:"video_rate_multiplier"`
+	PeakRateEnabled                 bool                           `json:"peak_rate_enabled"`
+	PeakStart                       string                         `json:"peak_start"`
+	PeakEnd                         string                         `json:"peak_end"`
+	PeakRateMultiplier              *float64                       `json:"peak_rate_multiplier"`
+	ProfitControlEnabled            bool                           `json:"profit_control_enabled"`
+	ProfitMinMargin                 *float64                       `json:"profit_min_margin"`
+	ProfitSafetyBuffer              *float64                       `json:"profit_safety_buffer"`
+	ImagePrice1K                    *float64                       `json:"image_price_1k"`
+	ImagePrice2K                    *float64                       `json:"image_price_2k"`
+	ImagePrice4K                    *float64                       `json:"image_price_4k"`
+	ImagePrice8K                    *float64                       `json:"image_price_8k"`
+	VideoPrice480P                  *float64                       `json:"video_price_480p"`
+	VideoPrice720P                  *float64                       `json:"video_price_720p"`
+	VideoPrice1080P                 *float64                       `json:"video_price_1080p"`
+	VideoModelPrices                map[string]map[string]float64  `json:"video_model_prices,omitempty"`
+	WebSearchPricePerCall           *float64                       `json:"web_search_price_per_call"`
+	SearchPricePer1k                *float64                       `json:"search_price_per_1k"`
+	AudioRealtimePricePerMin        *float64                       `json:"audio_realtime_price_per_min"`
+	AudioTtsPricePerMillionChars    *float64                       `json:"audio_tts_price_per_million_chars"`
+	AudioSttPricePerHour            *float64                       `json:"audio_stt_price_per_hour"`
+	ClaudeCodeOnly                  bool                           `json:"claude_code_only"`
+	CodexCLIOnly                    bool                           `json:"codex_cli_only"`      // 分组仅允许 Codex CLI 和桌面版
+	CodexClientPolicy               service.GroupCodexClientPolicy `json:"codex_client_policy"` // 分组客户端版本与 app-server 准入。
+	FallbackGroupID                 *int64                         `json:"fallback_group_id"`
+	FallbackGroupIDOnInvalidRequest *int64                         `json:"fallback_group_id_on_invalid_request"`
 	// 模型路由配置（仅 anthropic 平台使用）
 	ModelRouting        map[string][]int64 `json:"model_routing"`
 	ModelRoutingEnabled bool               `json:"model_routing_enabled"`
@@ -277,38 +279,40 @@ type UpdateGroupRequest struct {
 	LongContextPricingEnabled *bool                          `json:"long_context_pricing_enabled"`
 	ModelPricing              *[]service.ChannelModelPricing `json:"model_pricing"`
 	// 图片生成计费配置（antigravity 和 gemini 平台使用，负数表示清除配置）
-	AllowImageGeneration            *bool                         `json:"allow_image_generation"`
-	AllowBatchImageGeneration       *bool                         `json:"allow_batch_image_generation"`
-	ImageCountBilling               *bool                         `json:"image_count_billing"`
-	ImageRateIndependent            *bool                         `json:"image_rate_independent"`
-	ImageRateMultiplier             *float64                      `json:"image_rate_multiplier"`
-	BatchImageDiscountMultiplier    *float64                      `json:"batch_image_discount_multiplier"`
-	BatchImageHoldMultiplier        *float64                      `json:"batch_image_hold_multiplier"`
-	VideoRateIndependent            *bool                         `json:"video_rate_independent"`
-	VideoRateMultiplier             *float64                      `json:"video_rate_multiplier"`
-	PeakRateEnabled                 *bool                         `json:"peak_rate_enabled"`
-	PeakStart                       *string                       `json:"peak_start"`
-	PeakEnd                         *string                       `json:"peak_end"`
-	PeakRateMultiplier              *float64                      `json:"peak_rate_multiplier"`
-	ProfitControlEnabled            *bool                         `json:"profit_control_enabled"`
-	ProfitMinMargin                 *float64                      `json:"profit_min_margin"`
-	ProfitSafetyBuffer              *float64                      `json:"profit_safety_buffer"`
-	ImagePrice1K                    *float64                      `json:"image_price_1k"`
-	ImagePrice2K                    *float64                      `json:"image_price_2k"`
-	ImagePrice4K                    *float64                      `json:"image_price_4k"`
-	ImagePrice8K                    *float64                      `json:"image_price_8k"`
-	VideoPrice480P                  *float64                      `json:"video_price_480p"`
-	VideoPrice720P                  *float64                      `json:"video_price_720p"`
-	VideoPrice1080P                 *float64                      `json:"video_price_1080p"`
-	VideoModelPrices                map[string]map[string]float64 `json:"video_model_prices,omitempty"`
-	WebSearchPricePerCall           *float64                      `json:"web_search_price_per_call"`
-	SearchPricePer1k                *float64                      `json:"search_price_per_1k"`
-	AudioRealtimePricePerMin        *float64                      `json:"audio_realtime_price_per_min"`
-	AudioTtsPricePerMillionChars    *float64                      `json:"audio_tts_price_per_million_chars"`
-	AudioSttPricePerHour            *float64                      `json:"audio_stt_price_per_hour"`
-	ClaudeCodeOnly                  *bool                         `json:"claude_code_only"`
-	FallbackGroupID                 *int64                        `json:"fallback_group_id"`
-	FallbackGroupIDOnInvalidRequest *int64                        `json:"fallback_group_id_on_invalid_request"`
+	AllowImageGeneration            *bool                           `json:"allow_image_generation"`
+	AllowBatchImageGeneration       *bool                           `json:"allow_batch_image_generation"`
+	ImageCountBilling               *bool                           `json:"image_count_billing"`
+	ImageRateIndependent            *bool                           `json:"image_rate_independent"`
+	ImageRateMultiplier             *float64                        `json:"image_rate_multiplier"`
+	BatchImageDiscountMultiplier    *float64                        `json:"batch_image_discount_multiplier"`
+	BatchImageHoldMultiplier        *float64                        `json:"batch_image_hold_multiplier"`
+	VideoRateIndependent            *bool                           `json:"video_rate_independent"`
+	VideoRateMultiplier             *float64                        `json:"video_rate_multiplier"`
+	PeakRateEnabled                 *bool                           `json:"peak_rate_enabled"`
+	PeakStart                       *string                         `json:"peak_start"`
+	PeakEnd                         *string                         `json:"peak_end"`
+	PeakRateMultiplier              *float64                        `json:"peak_rate_multiplier"`
+	ProfitControlEnabled            *bool                           `json:"profit_control_enabled"`
+	ProfitMinMargin                 *float64                        `json:"profit_min_margin"`
+	ProfitSafetyBuffer              *float64                        `json:"profit_safety_buffer"`
+	ImagePrice1K                    *float64                        `json:"image_price_1k"`
+	ImagePrice2K                    *float64                        `json:"image_price_2k"`
+	ImagePrice4K                    *float64                        `json:"image_price_4k"`
+	ImagePrice8K                    *float64                        `json:"image_price_8k"`
+	VideoPrice480P                  *float64                        `json:"video_price_480p"`
+	VideoPrice720P                  *float64                        `json:"video_price_720p"`
+	VideoPrice1080P                 *float64                        `json:"video_price_1080p"`
+	VideoModelPrices                map[string]map[string]float64   `json:"video_model_prices,omitempty"`
+	WebSearchPricePerCall           *float64                        `json:"web_search_price_per_call"`
+	SearchPricePer1k                *float64                        `json:"search_price_per_1k"`
+	AudioRealtimePricePerMin        *float64                        `json:"audio_realtime_price_per_min"`
+	AudioTtsPricePerMillionChars    *float64                        `json:"audio_tts_price_per_million_chars"`
+	AudioSttPricePerHour            *float64                        `json:"audio_stt_price_per_hour"`
+	ClaudeCodeOnly                  *bool                           `json:"claude_code_only"`
+	CodexCLIOnly                    *bool                           `json:"codex_cli_only"`      // nil 不修改，false 关闭分组限制
+	CodexClientPolicy               *service.GroupCodexClientPolicy `json:"codex_client_policy"` // nil 不修改，空对象重置策略。
+	FallbackGroupID                 *int64                          `json:"fallback_group_id"`
+	FallbackGroupIDOnInvalidRequest *int64                          `json:"fallback_group_id_on_invalid_request"`
 	// 模型路由配置（仅 anthropic 平台使用）
 	ModelRouting        map[string][]int64 `json:"model_routing"`
 	ModelRoutingEnabled *bool              `json:"model_routing_enabled"`
@@ -715,6 +719,8 @@ func (h *GroupHandler) Create(c *gin.Context) {
 		AudioTTSPricePerMillionChars:    req.AudioTtsPricePerMillionChars,
 		AudioSTTPricePerHour:            req.AudioSttPricePerHour,
 		ClaudeCodeOnly:                  req.ClaudeCodeOnly,
+		CodexCLIOnly:                    req.CodexCLIOnly,
+		CodexClientPolicy:               req.CodexClientPolicy,
 		FallbackGroupID:                 req.FallbackGroupID,
 		FallbackGroupIDOnInvalidRequest: req.FallbackGroupIDOnInvalidRequest,
 		ModelRouting:                    req.ModelRouting,
@@ -865,6 +871,8 @@ func (h *GroupHandler) Update(c *gin.Context) {
 		AudioTTSPricePerMillionChars:    req.AudioTtsPricePerMillionChars,
 		AudioSTTPricePerHour:            req.AudioSttPricePerHour,
 		ClaudeCodeOnly:                  req.ClaudeCodeOnly,
+		CodexCLIOnly:                    req.CodexCLIOnly,
+		CodexClientPolicy:               req.CodexClientPolicy,
 		FallbackGroupID:                 req.FallbackGroupID,
 		FallbackGroupIDOnInvalidRequest: req.FallbackGroupIDOnInvalidRequest,
 		ModelRouting:                    req.ModelRouting,

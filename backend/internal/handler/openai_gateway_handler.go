@@ -3158,6 +3158,12 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	// 与 HTTP 准入一致：帧内重复 model 键/大小写变体可能被上游按末值绑定，
 	// 全部候选值逐一校验，任一未命中即拒绝。
 	firstModelCandidates := requestmodel.FromBodyCandidates("", "application/json", firstMessage)
+	if !service.GroupCodexBodyFingerprintAllowed(clientLifecycleCtx, firstMessage) {
+		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		middleware2.MarkIngressRejected(c, middleware2.IngressRejectCodexClientNotAllowed)
+		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "Codex engine body fingerprint required by this group is missing")
+		return
+	}
 	if blocked := blockedModelAllowlistCandidate(apiKey.Group, firstModelCandidates); blocked != "" {
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
 		middleware2.MarkIngressRejected(c, middleware2.IngressRejectModelNotAllowed)
@@ -3736,6 +3742,15 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			MaxReasoningEffortOverLimit: maxReasoningEffortOverLimit,
 			ReasoningEffortMappings:     reasoningEffortMappings,
 			TurnStarted:                 recordTurnStart,
+			BeforeClientRequest: func(_ int, payload []byte) error {
+				// 只校验原帧，不能接受 OAuth 出站收敛自动补齐的字段。
+				if !service.GroupCodexBodyFingerprintAllowed(clientLifecycleCtx, payload) {
+					service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+					middleware2.MarkIngressRejected(c, middleware2.IngressRejectCodexClientNotAllowed)
+					return service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "Codex engine body fingerprint required by this group is missing", nil)
+				}
+				return nil
+			},
 			BeforeRequest: func(turn int, payload []byte, originalModel string) error {
 				c.Set(securityAuditWSTurnContextKey, turn)
 				service.BeginOpsStreamTurn(c, turn)

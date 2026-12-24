@@ -211,6 +211,13 @@ func (Group) Fields() []ent.Field {
 		field.Bool("claude_code_only").
 			Default(false).
 			Comment("是否仅允许 Claude Code 客户端"),
+		field.Bool("codex_cli_only").
+			Default(false).
+			Comment("是否启用分组 Codex 客户端准入；默认允许 CLI/桌面，额外权限由 codex_client_policy 控制"),
+		field.JSON("codex_client_policy", domain.GroupCodexClientPolicy{}).
+			Default(domain.GroupCodexClientPolicy{}).
+			SchemaType(map[string]string{dialect.Postgres: "jsonb"}).
+			Comment("分组 Codex 客户端准入：CLI 内核版本、桌面 App 版本与 app-server 放行"),
 		field.Int64("fallback_group_id").
 			Optional().
 			Nillable().

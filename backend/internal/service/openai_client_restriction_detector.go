@@ -41,8 +41,8 @@ const (
 	CodexClientRestrictionReasonMatchedAppServerClient = "app_server_client_matched"
 )
 
-// CodexRestrictionPolicy 是 codex_cli_only 判定所需的全局策略快照，由调用方从全局设置解析注入（global-only）。
-// 账号侧只有 codex_cli_only 开关本身；黑/白名单、最低版本、指纹门均为全局设置。
+// CodexRestrictionPolicy 是全局加固快照；分组准入仅复用黑名单/指纹，版本与 app-server 权限由本组控制。
+// 旧账号级规则继续使用这里的版本、黑/白名单、app-server 开关和指纹配置。
 type CodexRestrictionPolicy struct {
 	Whitelist                []openai.AllowedClientEntry      // 全局自由白名单（双因子 AND，放行官方集未覆盖的 app-server client）
 	Blacklist                []openai.AllowedClientEntry      // 全局自由黑名单（OR，宽 deny）

@@ -1163,6 +1163,10 @@ func SnapshotOpenAICompatibilityFallbackMetrics() OpenAICompatibilityFallbackMet
 }
 
 func (s *OpenAIGatewayService) detectCodexClientRestriction(c *gin.Context, account *Account, body []byte) CodexClientRestrictionDetectionResult {
+	// 分组入口已统一校验 OAuth/API Key、客户端类型、版本和指纹，旧账号规则不得重新否决本组显式允许的 app-server。
+	if c != nil && c.Request != nil && HasVerifiedGroupCodexAdmission(c.Request.Context()) {
+		return CodexClientRestrictionDetectionResult{Enabled: false, Reason: "group_codex_client_policy_enforced"}
+	}
 	// 安全默认：即便缺 settingService（仅测试/误配可达）也保持指纹门为默认种子，
 	// 避免零值 policy（nil 信号）让指纹门失败开放。有 settingService 时整体覆盖为全局策略。
 	policy := CodexRestrictionPolicy{EngineFingerprintSignals: openai.DefaultEngineFingerprintSignals}

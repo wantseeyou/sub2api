@@ -135,6 +135,8 @@ type SettingService struct {
 	claudeCodeVersionSF         singleflight.Group
 	codexRestrictionPolicyCache atomic.Value // *cachedCodexRestrictionPolicy
 	codexRestrictionPolicySF    singleflight.Group
+	codexClientDefaultsMu       sync.Mutex                                // 串行化统一默认的冷读与保存，防止旧查询覆盖刚保存的规则。
+	codexClientDefaultsCache    atomic.Pointer[cachedCodexClientDefaults] // 不把默认规则复制进各分组的鉴权快照。
 
 	codexBodyLimitMu    sync.Mutex                           // 串行化 Codex 请求上限的冷读和保存后刷新。
 	codexBodyLimitCache atomic.Pointer[cachedCodexBodyLimit] // 供 HTTP 和 WS 入口共享的只读快照。

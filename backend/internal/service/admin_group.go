@@ -597,6 +597,10 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 	if err != nil {
 		return nil, err
 	}
+	codexPolicy, err := normalizeGroupCodexClientPolicy(input.CodexClientPolicy)
+	if err != nil {
+		return nil, err
+	}
 
 	group := &Group{
 		Name:                            input.Name,
@@ -642,6 +646,8 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		AudioTTSPricePerMillionChars:    audioTTSPricePerMillionChars,
 		AudioSTTPricePerHour:            audioSTTPricePerHour,
 		ClaudeCodeOnly:                  input.ClaudeCodeOnly,
+		CodexCLIOnly:                    input.CodexCLIOnly,
+		CodexClientPolicy:               codexPolicy,
 		FallbackGroupID:                 input.FallbackGroupID,
 		FallbackGroupIDOnInvalidRequest: fallbackOnInvalidRequest,
 		ModelRouting:                    input.ModelRouting,
@@ -671,6 +677,9 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		group.AllowLive = false
 	}
 	sanitizeGroupReasoningEffortPolicy(group)
+	if group.CodexCLIOnly && group.ClaudeCodeOnly {
+		return nil, infraerrors.BadRequest("CONFLICTING_CLIENT_RESTRICTIONS", "Codex-only and Claude Code-only restrictions cannot both be enabled")
+	}
 	if err := s.groupRepo.Create(ctx, group); err != nil {
 		return nil, err
 	}
@@ -994,6 +1003,16 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 	if input.ClaudeCodeOnly != nil {
 		group.ClaudeCodeOnly = *input.ClaudeCodeOnly
 	}
+	if input.CodexCLIOnly != nil {
+		group.CodexCLIOnly = *input.CodexCLIOnly
+	}
+	if input.CodexClientPolicy != nil {
+		policy, err := normalizeGroupCodexClientPolicy(*input.CodexClientPolicy)
+		if err != nil {
+			return nil, err
+		}
+		group.CodexClientPolicy = policy
+	}
 	if input.FallbackGroupID != nil {
 		// 校验降级分组
 		if *input.FallbackGroupID > 0 {
@@ -1115,6 +1134,9 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 		}
 	}
 
+	if group.CodexCLIOnly && group.ClaudeCodeOnly {
+		return nil, infraerrors.BadRequest("CONFLICTING_CLIENT_RESTRICTIONS", "Codex-only and Claude Code-only restrictions cannot both be enabled")
+	}
 	if err := s.groupRepo.Update(ctx, group); err != nil {
 		return nil, err
 	}

@@ -259,6 +259,11 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		if field, conflict := requestmodel.ConflictingField("application/json", trimmed); conflict {
 			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, fmt.Sprintf("websocket request payload declares field %.64q more than once", field), nil)
 		}
+		if turn > 1 && hooks != nil && hooks.BeforeClientRequest != nil {
+			if err := hooks.BeforeClientRequest(turn, raw); err != nil {
+				return openAIWSClientPayload{}, err
+			}
+		}
 		if turn > 1 && hooks != nil && hooks.ClientFrame != nil {
 			hooks.ClientFrame(turn, raw)
 		}

@@ -658,13 +658,15 @@ export default {
         codexMaxBodySizeInvalid: "Enter a whole number from 1 to 256 MiB for the Codex request size limit.",
         codexClientRestrictionTitle: "Codex client restriction",
         codexHardeningDesc:
-          "Only affects OpenAI OAuth accounts with 'Codex official clients only' enabled (global). Beyond User-Agent/Originator, harden the decision with a version range, an engine-fingerprint gate, and black/whitelists.",
+          "These fingerprints and blacklist apply to OAuth and API key inference requests in restricted groups. Configure CLI/Desktop minimum versions and app-server access in group management. Legacy account rules remain in the compatibility section below.",
+        codexLegacyPolicyTitle: "Legacy account settings (OpenAI OAuth only)",
+        codexGroupPolicyLink: "Configure client types and minimum versions in group management",
         minCodexVersion: "Min Codex Version",
         minCodexVersionPlaceholder: "e.g. 0.142.0",
         maxCodexVersion: "Max Codex Version",
         maxCodexVersionPlaceholder: "e.g. 0.200.0",
         codexVersionHint:
-          "Official clients only: checks their version against the [min, max] range. Leave a side empty to not limit it.",
+          "Core version range for legacy account rules only; does not affect the group's independent minimum versions. Leave a side empty for no limit.",
         codexFingerprintSignals: "Codex engine fingerprint signals",
         codexFingerprintSignalsDesc:
           "Define engine-fingerprint signals: every Required signal must match (AND); within a row, '/'-separated variants are OR'd. None checked = not enforced. Default checks only the x-codex- prefix. Types: header exact / header prefix / body path.",
@@ -676,7 +678,7 @@ export default {
         codexFingerprintNoRequiredWarn: "No signal is marked Required — the engine-fingerprint gate is inactive, allowing every candidate that passes identity/version. Check at least one signal to enable it.",
         codexAllowAppServer: "Codex app-server",
         codexAllowAppServerDesc:
-          "Allow third-party clients that embed the Codex engine and connect over the app-server protocol (e.g. Claude Code's codex plugin). Off by default; when on, such clients are allowed once they pass the engine-fingerprint gate (the signal list below); off = only official clients and the whitelist are allowed.",
+          "Only affects legacy account rules. Allows additional app-server clients that pass the engine-fingerprint gate; cannot override a group's app-server permission.",
         codexBlacklist: "User-Agent/Originator Blacklist",
         codexBlacklistDesc:
           "Deny if any field matches; takes precedence over any allow. originator is exact; User-Agent is a 'contains' match (comma-separated).",

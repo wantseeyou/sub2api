@@ -1249,6 +1249,28 @@ export default {
         fallbackHint: '非 Claude Code 请求将使用此分组，留空则直接拒绝',
         noFallback: '不降级（直接拒绝）'
       },
+      codexClientOnly: {
+        title: 'Codex 客户端限制',
+        defaultsTitle: 'Codex 统一默认规则',
+        defaultsHint: '仅影响已开启客户端限制且继承默认规则的分组，不会自动开启任何分组。保存后本实例立即生效，其他实例最多 60 秒同步；已有 WebSocket 需重连。',
+        defaultsLoadFailed: '读取 Codex 统一默认规则失败',
+        defaultsSaveFailed: '保存 Codex 统一默认规则失败',
+        defaultsSaved: 'Codex 统一默认规则已保存',
+        defaultsUnavailable: '暂无法读取统一规则，请刷新后重试。',
+        ruleSource: '规则来源',
+        inherit: '继承统一默认规则',
+        override: '独立覆盖本组规则',
+        inheritHint: '后续统一规则更新会自动用于本组，无需逐组修改。',
+        noMinimum: '不设下限',
+        hint: '开启后默认只允许 CLI 和桌面版。本组 OAuth 和 API Key 上游账号统一生效，不按 macOS、Windows 或 Linux 拦截。',
+        minCliVersion: '最低 CLI / 内核版本',
+        minCliVersionHint: '例如 0.178.0；同时约束获准的 app-server 内核。留空不设下限。',
+        minDesktopVersion: '最低桌面 App 版本',
+        minDesktopVersionHint: '例如 26.1223.1；不是 0.xxx 的内核版本。留空不设下限。',
+        allowAppServer: '额外允许 app-server 客户端',
+        allowAppServerHint: '允许通过内核身份与引擎指纹校验的扩展、SDK 及第三方客户端。默认关闭。',
+        sharedRulesHint: '推理请求使用系统设置中的指纹与黑名单；版本和 app-server 权限按上方规则来源执行。已建立的 WebSocket 需重连。'
+      },
       openaiMessages: {
         title: 'OpenAI Messages 调度配置',
         allowDispatch: '允许 /v1/messages 调度',

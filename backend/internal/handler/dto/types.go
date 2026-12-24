@@ -143,8 +143,12 @@ type Group struct {
 	AudioSttPricePerHour         *float64 `json:"audio_stt_price_per_hour"`
 
 	// Claude Code 客户端限制
-	ClaudeCodeOnly  bool   `json:"claude_code_only"`
-	FallbackGroupID *int64 `json:"fallback_group_id"`
+	ClaudeCodeOnly bool `json:"claude_code_only"`
+	// CodexCLIOnly 标识该分组是否启用 Codex 客户端准入，默认只接受 CLI 和桌面版。
+	CodexCLIOnly bool `json:"codex_cli_only"`
+	// CodexClientPolicy 是分组的客户端版本下限与 app-server 准入策略。
+	CodexClientPolicy service.GroupCodexClientPolicy `json:"codex_client_policy"`
+	FallbackGroupID   *int64                         `json:"fallback_group_id"`
 	// 无效请求兜底分组
 	FallbackGroupIDOnInvalidRequest *int64 `json:"fallback_group_id_on_invalid_request"`
 

@@ -102,6 +102,10 @@
               <Icon name="arrowsUpDown" size="md" class="mr-2" />
               {{ t("admin.groups.sortOrder") }}
             </button>
+            <button v-permission="'settings.update'" class="btn btn-secondary" data-testid="codex-defaults-open"
+              :disabled="codexDefaultsLoading" @click="openCodexDefaults">
+              {{ t('admin.groups.codexClientOnly.defaultsTitle') }}
+            </button>
             <button v-permission="'groups.create'"
               @click="openCreateModal"
               class="btn btn-primary"
@@ -476,6 +480,17 @@
         />
       </template>
     </TablePageLayout>
+
+    <BaseDialog :show="showCodexDefaultsModal" :title="t('admin.groups.codexClientOnly.defaultsTitle')" @close="showCodexDefaultsModal = false">
+      <form id="codex-defaults-form" class="space-y-5" @submit.prevent="saveCodexDefaults">
+        <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('admin.groups.codexClientOnly.defaultsHint') }}</p>
+        <CodexClientVersionFields v-model="codexDefaultsDraft" id-prefix="defaults" />
+      </form>
+      <template #footer>
+        <button class="btn btn-secondary" :disabled="codexDefaultsSaving" @click="showCodexDefaultsModal = false">{{ t('common.cancel') }}</button>
+        <button type="submit" form="codex-defaults-form" class="btn btn-primary" :disabled="codexDefaultsSaving">{{ t('common.save') }}</button>
+      </template>
+    </BaseDialog>
 
     <!-- Create Group Modal -->
     <BaseDialog
@@ -1407,6 +1422,13 @@
             </p>
           </div>
         </div>
+
+        <CodexClientPolicyFields
+          v-model:enabled="createForm.codex_cli_only"
+          v-model="createForm.codex_client_policy"
+          id-prefix="create"
+          :defaults="codexDefaults"
+        />
 
         <!-- Codex 网页搜索按次计费（仅 openai 平台） -->
         <div
@@ -3026,6 +3048,13 @@
           </div>
         </div>
 
+        <CodexClientPolicyFields
+          v-model:enabled="editForm.codex_cli_only"
+          v-model="editForm.codex_client_policy"
+          id-prefix="edit"
+          :defaults="codexDefaults"
+        />
+
         <!-- Codex 网页搜索按次计费（仅 openai 平台） -->
         <div
           v-if="editForm.platform === 'openai'"
@@ -4242,6 +4271,7 @@ import { useOnboardingStore } from "@/stores/onboarding";
 import { adminAPI } from "@/api/admin";
 import type {
   AdminGroup,
+  CodexClientDefaults,
   CodexModelsManifestConfig,
   CompositeModelRoute,
   CompositeModelRouteInput,
@@ -4276,6 +4306,9 @@ import GroupRPMOverridesModal from "@/components/admin/group/GroupRPMOverridesMo
 import GroupCapacityBadge from "@/components/common/GroupCapacityBadge.vue";
 import ReasoningEffortPolicyFields from "@/components/admin/group/ReasoningEffortPolicyFields.vue";
 import CodexManifestAccountsField from "@/components/admin/group/CodexManifestAccountsField.vue";
+import CodexClientPolicyFields from "@/components/admin/group/CodexClientPolicyFields.vue";
+import CodexClientVersionFields from "@/components/admin/group/CodexClientVersionFields.vue";
+import { createCodexClientPolicy } from "./groupsCodexClientPolicy";
 import PricingEntryCard from "@/components/admin/channel/PricingEntryCard.vue";
 import type { PricingFormEntry } from "@/components/admin/channel/types";
 import {
@@ -4428,6 +4461,49 @@ const groupPricingToAPI = (
 const { t } = useI18n();
 const appStore = useAppStore();
 const authStore = useAuthStore();
+
+const codexDefaults = ref<CodexClientDefaults | null>(null);
+const codexDefaultsDraft = ref<CodexClientDefaults>({ min_cli_version: '', min_desktop_version: '', allow_app_server_clients: false });
+const codexDefaultsLoading = ref(false);
+const codexDefaultsSaving = ref(false);
+const showCodexDefaultsModal = ref(false);
+
+// loadCodexDefaults 获取可读的统一规则；失败时保留已显示值并允许重试，不假装使用空规则。
+async function loadCodexDefaults(): Promise<CodexClientDefaults | null> {
+  codexDefaultsLoading.value = true;
+  try {
+    const value = await adminAPI.groups.getCodexClientDefaults();
+    codexDefaults.value = value;
+    return value;
+  } catch (error: unknown) {
+    appStore.showError(extractApiErrorMessage(error, t('admin.groups.codexClientOnly.defaultsLoadFailed')));
+    return null;
+  } finally {
+    codexDefaultsLoading.value = false;
+  }
+}
+
+// openCodexDefaults 进入编辑前刷新规则，并隔离未保存草稿与分组显示值。
+async function openCodexDefaults(): Promise<void> {
+  const value = await loadCodexDefaults();
+  if (!value) return;
+  codexDefaultsDraft.value = { ...value };
+  showCodexDefaultsModal.value = true;
+}
+
+// saveCodexDefaults 仅保存一次统一规则，不逐个修改分组或其启用开关。
+async function saveCodexDefaults(): Promise<void> {
+  codexDefaultsSaving.value = true;
+  try {
+    codexDefaults.value = await adminAPI.groups.updateCodexClientDefaults(codexDefaultsDraft.value);
+    showCodexDefaultsModal.value = false;
+    appStore.showSuccess(t('admin.groups.codexClientOnly.defaultsSaved'));
+  } catch (error: unknown) {
+    appStore.showError(extractApiErrorMessage(error, t('admin.groups.codexClientOnly.defaultsSaveFailed')));
+  } finally {
+    codexDefaultsSaving.value = false;
+  }
+}
 const onboardingStore = useOnboardingStore();
 
 const ALWAYS_VISIBLE_COLUMNS = new Set(["name", "actions"]);
@@ -4970,6 +5046,8 @@ const createForm = reactive({
   profit_safety_buffer_percent: 0,
   // Claude Code 客户端限制（仅 anthropic 平台使用）
   claude_code_only: false,
+  codex_cli_only: false,
+  codex_client_policy: createCodexClientPolicy(),
   fallback_group_id: null as number | null,
   fallback_group_id_on_invalid_request: null as number | null,
   // OpenAI Messages 调度配置（仅 openai 平台使用）
@@ -5339,6 +5417,8 @@ const editForm = reactive({
   profit_safety_buffer_percent: 0,
   // Claude Code 客户端限制（仅 anthropic 平台使用）
   claude_code_only: false,
+  codex_cli_only: false,
+  codex_client_policy: createCodexClientPolicy(),
   fallback_group_id: null as number | null,
   fallback_group_id_on_invalid_request: null as number | null,
   // OpenAI Messages 调度配置（仅 openai 平台使用）
@@ -5818,6 +5898,8 @@ const closeCreateModal = () => {
   createForm.profit_min_margin_percent = 0;
   createForm.profit_safety_buffer_percent = 0;
   createForm.claude_code_only = false;
+  createForm.codex_cli_only = false;
+  createForm.codex_client_policy = createCodexClientPolicy();
   createForm.fallback_group_id = null;
   createForm.fallback_group_id_on_invalid_request = null;
   resetMessagesDispatchFormState(createForm);
@@ -6124,6 +6206,8 @@ const handleEdit = async (group: AdminGroup) => {
     group.profit_safety_buffer ?? 0,
   );
   editForm.claude_code_only = group.claude_code_only || false;
+  editForm.codex_cli_only = group.codex_cli_only ?? false;
+  editForm.codex_client_policy = createCodexClientPolicy(group.codex_client_policy);
   editForm.fallback_group_id = group.fallback_group_id;
   editForm.fallback_group_id_on_invalid_request =
     group.fallback_group_id_on_invalid_request;
@@ -6233,6 +6317,8 @@ const closeEditModal = () => {
   editForm.force_openai_fast = false;
   editForm.force_openai_ultrafast = false;
   editForm.free_openai_fast = false;
+  editForm.codex_cli_only = false;
+  editForm.codex_client_policy = createCodexClientPolicy();
   editForm.model_pricing = [];
   editForm.web_search_price_per_call = null;
   editForm.search_price_per_1k = null;
@@ -6923,6 +7009,7 @@ const saveSortOrder = async () => {
 
 onMounted(() => {
   loadGroups();
+  void loadCodexDefaults();
   if (!authStore.isSimpleMode) {
     void loadLiveCapability();
     loadModelAllowlistCandidates("create", 0, createForm.platform);

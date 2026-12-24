@@ -134,6 +134,7 @@ deploy/docker-compose.override.yml
 vite.config.js
 docs/*
 !docs/UNIVERSAL_GROUPS.md
+!docs/CODEX_CLIENT_GROUP_RESTRICTION.md
 !docs/agent-resource-safety.md
 !docs/request-archive.md
 !docs/moego-json-batching.md

@@ -1062,6 +1062,12 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			responseCreateAt := time.Time{}
 			acceptedTurn := false
 			if isResponseCreate {
+				// 入站准入必须先于 OAuth 指纹补齐，不能用网关生成的字段替客户端通过校验。
+				if hooks != nil && hooks.BeforeClientRequest != nil {
+					if err := hooks.BeforeClientRequest(max(2, int(completedTurns.Load())+1), clientFrame); err != nil {
+						return payload, nil, err
+					}
+				}
 				responseCreateAt = time.Now()
 				if !turnLifecycle.beginResponseCreate(clientFrameConn.markTurnStarted) {
 					err := errors.New("overlapping response.create is not supported")

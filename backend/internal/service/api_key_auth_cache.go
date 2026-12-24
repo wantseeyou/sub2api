@@ -93,6 +93,8 @@ type APIKeyAuthGroupSnapshot struct {
 	LongContextPricingEnabled       bool                          `json:"long_context_pricing_enabled"`
 	ModelPricing                    []ChannelModelPricing         `json:"model_pricing,omitempty"`
 	ClaudeCodeOnly                  bool                          `json:"claude_code_only"`
+	CodexCLIOnly                    bool                          `json:"codex_cli_only"`      // 分组仅允许 CLI/桌面版，缓存必须保留此准入策略
+	CodexClientPolicy               GroupCodexClientPolicy        `json:"codex_client_policy"` // 分组版本门槛与 app-server 权限快照。
 	FallbackGroupID                 *int64                        `json:"fallback_group_id,omitempty"`
 	FallbackGroupIDOnInvalidRequest *int64                        `json:"fallback_group_id_on_invalid_request,omitempty"`
 

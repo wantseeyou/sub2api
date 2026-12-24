@@ -265,7 +265,10 @@ type OpenAIWSIngressHooks struct {
 	ReasoningEffortMappings []ReasoningEffortMapping
 	TurnStarted             func(turn int, startedAt time.Time)
 	BeforeTurn              func(turn int) error
-	BeforeRequest           func(turn int, payload []byte, originalModel string) error
+	// BeforeClientRequest 在任何正文改写前检查后续轮次原帧；错误阻止该帧进入转发流程。
+	BeforeClientRequest func(turn int, raw []byte) error
+	// BeforeRequest 保持既有模式的正文契约；passthrough 传入策略改写后的出站内容。
+	BeforeRequest func(turn int, payload []byte, originalModel string) error
 	// MapRequestModel resolves the current turn's client model to the model
 	// that must be written into the upstream response.create frame.
 	MapRequestModel func(turn int, originalModel string) (string, error)

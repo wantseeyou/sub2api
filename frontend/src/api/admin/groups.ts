@@ -6,6 +6,7 @@
 import { apiClient } from '../client'
 import type {
   AdminGroup,
+  CodexClientDefaults,
   GroupPlatform,
   CompositeModelRoute,
   CompositeModelRouteInput,
@@ -89,6 +90,18 @@ export async function getByPlatform(platform: GroupPlatform): Promise<AdminGroup
 /** 获取当前 Sub2API 服务端的 Live 运行环境能力。 */
 export async function getLiveCapability(): Promise<LiveCapability> {
   const { data } = await apiClient.get<LiveCapability>('/admin/groups/live-capability')
+  return data
+}
+
+/** 读取分组继承的统一客户端规则，不请求其他系统设置。 */
+export async function getCodexClientDefaults(): Promise<CodexClientDefaults> {
+  const { data } = await apiClient.get<CodexClientDefaults>('/admin/groups/codex-client-defaults')
+  return data
+}
+
+/** 更新统一客户端规则；服务端按 settings.update 权限检查，不改变分组启用开关。 */
+export async function updateCodexClientDefaults(value: CodexClientDefaults): Promise<CodexClientDefaults> {
+  const { data } = await apiClient.put<CodexClientDefaults>('/admin/settings/codex-client-defaults', value)
   return data
 }
 
@@ -476,6 +489,8 @@ export const groupsAPI = {
   getByPlatform,
   getAllIncludingInactive,
   getLiveCapability,
+  getCodexClientDefaults,
+  updateCodexClientDefaults,
   getById,
   getModelAllowlistCandidates,
   create,

@@ -651,13 +651,15 @@ export default {
         codexMaxBodySizeInvalid: 'Codex 请求大小上限须为 1–256 之间的整数（MiB）。',
         codexClientRestrictionTitle: 'Codex 客户端限制',
         codexHardeningDesc:
-          '仅对已开启「仅允许 Codex 官方客户端」的 OpenAI OAuth 账号生效（全局）。在 User-Agent/Originator 之外，用版本区间、引擎指纹门与黑/白名单巩固判定。',
+          '以下指纹与黑名单适用于已开启分组客户端限制的 OAuth 和 API Key 推理请求。CLI、桌面版最低版本及 app-server 权限在分组管理设置；旧账号规则保留在下方兼容区。',
+        codexLegacyPolicyTitle: '旧账号级兼容设置（仅 OpenAI OAuth）',
+        codexGroupPolicyLink: '前往分组管理设置客户端类型与最低版本',
         minCodexVersion: '最低 Codex 版本',
         minCodexVersionPlaceholder: '例如 0.142.0',
         maxCodexVersion: '最高 Codex 版本',
         maxCodexVersionPlaceholder: '例如 0.200.0',
         codexVersionHint:
-          '仅对官方客户端生效，校验其版本是否落在 [最低, 最高] 区间。留空表示该侧不限制。',
+          '仅用于旧账号级规则的内核版本区间，不影响分组的独立版本门槛。留空表示该侧不限制。',
         codexFingerprintSignals: 'Codex 引擎指纹信号',
         codexFingerprintSignalsDesc:
           '定义引擎指纹信号：勾「必须」的信号需全部命中（AND），每条 / 分隔的变体取或（OR）；一条都不勾即不校验。默认只勾 x-codex- 前缀。类型：头精确 / 头前缀 / body 路径。',
@@ -669,7 +671,7 @@ export default {
         codexFingerprintNoRequiredWarn: '未勾选任何「必须」信号——引擎指纹门当前不生效，等于放行所有通过身份/版本的候选。如需启用校验，请至少勾选一条信号。',
         codexAllowAppServer: 'Codex app-server',
         codexAllowAppServerDesc:
-          '放行内嵌 Codex 引擎、经 app-server 协议接入的第三方客户端（如 Claude Code 的 codex 插件）。默认关闭；开启后此类客户端通过引擎指纹门（下方信号列表）即放行，关闭则仅放行官方客户端与白名单。',
+          '仅影响旧账号级规则；开启后可额外放行通过引擎指纹门的 app-server 客户端，不能覆盖分组的 app-server 权限。',
         codexBlacklist: 'User-Agent/Originator 黑名单',
         codexBlacklistDesc:
           '命中任一字段即拒，优先于一切放行。originator 精确匹配，User-Agent 为包含匹配（多个用逗号分隔）。',

@@ -881,6 +881,34 @@ func (_u *GroupUpdate) SetNillableClaudeCodeOnly(v *bool) *GroupUpdate {
 	return _u
 }
 
+// SetCodexCliOnly sets the "codex_cli_only" field.
+func (_u *GroupUpdate) SetCodexCliOnly(v bool) *GroupUpdate {
+	_u.mutation.SetCodexCliOnly(v)
+	return _u
+}
+
+// SetNillableCodexCliOnly sets the "codex_cli_only" field if the given value is not nil.
+func (_u *GroupUpdate) SetNillableCodexCliOnly(v *bool) *GroupUpdate {
+	if v != nil {
+		_u.SetCodexCliOnly(*v)
+	}
+	return _u
+}
+
+// SetCodexClientPolicy sets the "codex_client_policy" field.
+func (_u *GroupUpdate) SetCodexClientPolicy(v domain.GroupCodexClientPolicy) *GroupUpdate {
+	_u.mutation.SetCodexClientPolicy(v)
+	return _u
+}
+
+// SetNillableCodexClientPolicy sets the "codex_client_policy" field if the given value is not nil.
+func (_u *GroupUpdate) SetNillableCodexClientPolicy(v *domain.GroupCodexClientPolicy) *GroupUpdate {
+	if v != nil {
+		_u.SetCodexClientPolicy(*v)
+	}
+	return _u
+}
+
 // SetFallbackGroupID sets the "fallback_group_id" field.
 func (_u *GroupUpdate) SetFallbackGroupID(v int64) *GroupUpdate {
 	_u.mutation.ResetFallbackGroupID()
@@ -1883,6 +1911,12 @@ func (_u *GroupUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.ClaudeCodeOnly(); ok {
 		_spec.SetField(group.FieldClaudeCodeOnly, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.CodexCliOnly(); ok {
+		_spec.SetField(group.FieldCodexCliOnly, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.CodexClientPolicy(); ok {
+		_spec.SetField(group.FieldCodexClientPolicy, field.TypeJSON, value)
 	}
 	if value, ok := _u.mutation.FallbackGroupID(); ok {
 		_spec.SetField(group.FieldFallbackGroupID, field.TypeInt64, value)
@@ -3154,6 +3188,34 @@ func (_u *GroupUpdateOne) SetNillableClaudeCodeOnly(v *bool) *GroupUpdateOne {
 	return _u
 }
 
+// SetCodexCliOnly sets the "codex_cli_only" field.
+func (_u *GroupUpdateOne) SetCodexCliOnly(v bool) *GroupUpdateOne {
+	_u.mutation.SetCodexCliOnly(v)
+	return _u
+}
+
+// SetNillableCodexCliOnly sets the "codex_cli_only" field if the given value is not nil.
+func (_u *GroupUpdateOne) SetNillableCodexCliOnly(v *bool) *GroupUpdateOne {
+	if v != nil {
+		_u.SetCodexCliOnly(*v)
+	}
+	return _u
+}
+
+// SetCodexClientPolicy sets the "codex_client_policy" field.
+func (_u *GroupUpdateOne) SetCodexClientPolicy(v domain.GroupCodexClientPolicy) *GroupUpdateOne {
+	_u.mutation.SetCodexClientPolicy(v)
+	return _u
+}
+
+// SetNillableCodexClientPolicy sets the "codex_client_policy" field if the given value is not nil.
+func (_u *GroupUpdateOne) SetNillableCodexClientPolicy(v *domain.GroupCodexClientPolicy) *GroupUpdateOne {
+	if v != nil {
+		_u.SetCodexClientPolicy(*v)
+	}
+	return _u
+}
+
 // SetFallbackGroupID sets the "fallback_group_id" field.
 func (_u *GroupUpdateOne) SetFallbackGroupID(v int64) *GroupUpdateOne {
 	_u.mutation.ResetFallbackGroupID()
@@ -4186,6 +4248,12 @@ func (_u *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error)
 	}
 	if value, ok := _u.mutation.ClaudeCodeOnly(); ok {
 		_spec.SetField(group.FieldClaudeCodeOnly, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.CodexCliOnly(); ok {
+		_spec.SetField(group.FieldCodexCliOnly, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.CodexClientPolicy(); ok {
+		_spec.SetField(group.FieldCodexClientPolicy, field.TypeJSON, value)
 	}
 	if value, ok := _u.mutation.FallbackGroupID(); ok {
 		_spec.SetField(group.FieldFallbackGroupID, field.TypeInt64, value)
