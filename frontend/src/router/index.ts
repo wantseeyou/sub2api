@@ -839,8 +839,19 @@ router.beforeEach(async (to, _from, next) => {
     authInitialized = true
   }
 
-  // Set page title
   const appStore = useAppStore()
+  // 根路径重定向至 /home；首次导航等公开配置就绪，避免先挂载首页。
+  if (to.path === '/home') {
+    const settings = appStore.publicSettingsLoaded
+      ? appStore.cachedPublicSettings
+      : await appStore.fetchPublicSettings()
+    if (settings?.skip_homepage) {
+      next(authStore.isAuthenticated ? getAdminHomePath(authStore.user) : '/login')
+      return
+    }
+  }
+
+  // Set page title
   const adminSettingsStore = useAdminSettingsStore()
   const customMenuItems = [
     ...(appStore.cachedPublicSettings?.custom_menu_items ?? []),

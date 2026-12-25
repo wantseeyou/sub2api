@@ -299,8 +299,12 @@
             </div>
           </template>
 
-          <template #cell-username="{ value }">
+          <template #cell-username="{ value, row }">
             <span class="text-sm text-gray-700 dark:text-gray-300">{{ value || '-' }}</span>
+            <p
+              v-if="hiddenColumns.has('notes') && row.notes?.startsWith('注册选择分组：')"
+              class="mt-1 max-w-xs whitespace-normal text-xs text-gray-500 [overflow-wrap:anywhere] dark:text-gray-400"
+            >{{ row.notes }}</p>
           </template>
 
           <template #cell-notes="{ value }">

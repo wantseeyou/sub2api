@@ -353,15 +353,11 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  /**
-   * User registration
-   * @param userData - Registration data (username, email, password)
-   * @returns Promise resolving to the newly registered and authenticated user
-   * @throws Error if registration fails
-   */
-  async function register(userData: RegisterRequest): Promise<User> {
+  // 注册后返回已登录用户；待审核账号返回 null，不创建会话或启动令牌刷新。
+  async function register(userData: RegisterRequest): Promise<User | null> {
     try {
       const response = await authAPI.register(userData)
+      if ('pending_review' in response) return null
 
       // Use the common helper to set auth state
       setAuthFromResponse(response)

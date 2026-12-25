@@ -136,6 +136,10 @@ export interface ActionCaptchaRequestProof extends Partial<TencentCaptchaRequest
 }
 
 export interface RegisterRequest {
+  /** 普通注册要求用户名或开启选组时必填，去除首尾空白。 */
+  username?: string
+  /** 开启选组时仅提交用户选择的一个分组，默认分组由服务端分配。 */
+  group_ids?: number[]
   email: string
   password: string
   verify_code?: string
@@ -214,6 +218,11 @@ export interface PublicSettings {
   registration_enabled: boolean
   email_verify_enabled: boolean
   force_email_on_third_party_signup: boolean
+  skip_homepage?: boolean
+  registration_username_required?: boolean
+  registration_email_dropdown?: boolean
+  registration_group_enabled?: boolean
+  registration_groups?: { id: number; name: string }[]
   registration_email_suffix_whitelist: string[]
   registration_email_domain_quota_enabled?: boolean
   promo_code_enabled: boolean

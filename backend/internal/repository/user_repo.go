@@ -25,6 +25,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
 
+	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
 )
 
@@ -138,6 +139,22 @@ func (r *userRepository) create(ctx context.Context, userIn *service.User, guard
 		}
 		if aliasExists {
 			return service.ErrEmailExists
+		}
+	}
+
+	if guardEmailAlias && len(userIn.AllowedGroups) > 0 {
+		// 校验与写入之间分组可能被停用或删除；共享锁只阻塞该组的并发修改。
+		q := txClient.Group.Query().Where(dbgroup.IDIn(userIn.AllowedGroups...), dbgroup.DeletedAtIsNil(),
+			dbgroup.StatusEQ(service.StatusActive), dbgroup.SubscriptionTypeEQ(service.SubscriptionTypeStandard))
+		if txClient.Driver().Dialect() == dialect.Postgres {
+			q.ForShare()
+		}
+		ids, err := q.IDs(txCtx)
+		if err != nil {
+			return err
+		}
+		if len(ids) != len(userIn.AllowedGroups) {
+			return service.ErrRegistrationGroupInvalid
 		}
 	}
 

@@ -170,8 +170,50 @@ func (s *AuthService) Register(ctx context.Context, email, password string) (str
 	return s.RegisterWithVerification(ctx, email, password, "", "", "", "")
 }
 
-// RegisterWithVerification 用户注册（支持邮件验证、优惠码、邀请码和邀请返利码），返回token和用户。
+// RegisterWithVerification 保留原邮箱注册入口，未传用户名或分组时仍执行当前注册策略。
 func (s *AuthService) RegisterWithVerification(ctx context.Context, email, password, verifyCode, promoCode, invitationCode, affiliateCode string) (string, *User, error) {
+	return s.RegisterEmail(ctx, email, password, verifyCode, promoCode, invitationCode, affiliateCode, "", nil)
+}
+
+// ErrRegistrationGroupInvalid 提示用户刷新注册选项，避免泄露未开放分组的状态。
+var ErrRegistrationGroupInvalid = infraerrors.BadRequest("REGISTRATION_GROUP_INVALID", "分组不可用，请重新选择一个分组")
+
+// newEmailRegistrationUser 只采用服务端开放的分组，避免客户端绕过审核或自行授权。
+func newEmailRegistrationUser(policy *RegistrationPolicy, username string, groupIDs []int64) (*User, error) {
+	user := &User{Role: RoleUser, Status: StatusActive}
+	if policy.UsernameRequired || policy.GroupEnabled {
+		username = strings.TrimSpace(username)
+		if username == "" {
+			return nil, infraerrors.BadRequest("REGISTRATION_USERNAME_REQUIRED", "请填写用户名")
+		}
+		// Ent 的 MaxLen 按 UTF-8 字节数校验，PostgreSQL 文本不接受 NUL。
+		if len(username) > 100 || strings.ContainsRune(username, 0) {
+			return nil, infraerrors.BadRequest("REGISTRATION_USERNAME_INVALID", "用户名不能包含空字符或超过 100 字节")
+		}
+		user.Username = username
+	}
+	if !policy.GroupEnabled {
+		return user, nil
+	}
+	if len(groupIDs) != 1 {
+		return nil, ErrRegistrationGroupInvalid
+	}
+	for _, group := range policy.Groups {
+		if group.ID == groupIDs[0] {
+			user.AllowedGroups = []int64{group.ID}
+			// 管理员备注保留注册时的选择，与后续增删的分组权限区分。
+			user.Notes = fmt.Sprintf("注册选择分组：%s（ID: %d）", group.Name, group.ID)
+			if !policy.AutoActivate {
+				user.Status = StatusDisabled
+			}
+			return user, nil
+		}
+	}
+	return nil, ErrRegistrationGroupInvalid
+}
+
+// RegisterEmail 注册邮箱账号；待审核时返回禁用用户和空令牌，启用时返回登录令牌。
+func (s *AuthService) RegisterEmail(ctx context.Context, email, password, verifyCode, promoCode, invitationCode, affiliateCode, username string, groupIDs []int64) (string, *User, error) {
 	// 检查是否开放注册（默认关闭：settingService 未配置时不允许注册）
 	if s.settingService == nil || !s.settingService.IsRegistrationEnabled(ctx) {
 		return "", nil, ErrRegDisabled
@@ -180,6 +222,16 @@ func (s *AuthService) RegisterWithVerification(ctx context.Context, email, passw
 	// 防止用户注册 LinuxDo OAuth 合成邮箱，避免第三方登录与本地账号发生碰撞。
 	if isReservedEmail(email) {
 		return "", nil, ErrEmailReserved
+	}
+	// 在消费一次性邮箱验证码之前拒绝失效的注册选项。
+	policy, err := s.settingService.GetRegistrationPolicy(ctx)
+	if err != nil {
+		logger.LegacyPrintf("service.auth", "[Auth] Failed to load registration policy: %v", err)
+		return "", nil, ErrServiceUnavailable
+	}
+	user, err := newEmailRegistrationUser(policy, username, groupIDs)
+	if err != nil {
+		return "", nil, err
 	}
 	// 检查是否需要邀请码
 	var invitationRedeemCode *RedeemCode
@@ -245,20 +297,17 @@ func (s *AuthService) RegisterWithVerification(ctx context.Context, email, passw
 		defaultRPMLimit = s.settingService.GetDefaultUserRPMLimit(ctx)
 	}
 
-	// 创建用户
-	user := &User{
-		Email:        email,
-		PasswordHash: hashedPassword,
-		Role:         RoleUser,
-		Balance:      grantPlan.Balance,
-		Concurrency:  grantPlan.Concurrency,
-		RPMLimit:     defaultRPMLimit,
-		Status:       StatusActive,
-	}
+	user.Email = email
+	user.PasswordHash = hashedPassword
+	user.Balance = grantPlan.Balance
+	user.Concurrency = grantPlan.Concurrency
+	user.RPMLimit = defaultRPMLimit
 
 	if err := s.createUserAndClaimInvitation(ctx, user, invitationRedeemCode); err != nil {
 		// 优先检查邮箱冲突错误（竞态条件下可能发生）
 		switch {
+		case errors.Is(err, ErrRegistrationGroupInvalid):
+			return "", nil, ErrRegistrationGroupInvalid
 		case errors.Is(err, ErrEmailExists):
 			return "", nil, ErrEmailExists
 		case errors.Is(err, ErrEmailDomainRegistrationLimit):
@@ -270,7 +319,7 @@ func (s *AuthService) RegisterWithVerification(ctx context.Context, email, passw
 			return "", nil, ErrServiceUnavailable
 		}
 	}
-	s.postAuthUserBootstrap(ctx, user, "email", true)
+	s.postAuthUserBootstrap(ctx, user, "email", user.IsActive())
 	s.assignSubscriptions(ctx, user.ID, grantPlan.Subscriptions, "auto assigned by signup defaults")
 	// snapshot user × platform quota（fail-open）
 	_ = s.snapshotPlatformQuotaDefaults(ctx, user.ID, &grantPlan)
@@ -299,6 +348,12 @@ func (s *AuthService) RegisterWithVerification(ctx context.Context, email, passw
 				user = updatedUser
 			}
 		}
+	}
+
+	// 待审核账号仍保留默认权益和注册通知，但不得签发登录凭证。
+	if !user.IsActive() {
+		s.NotifyUserRegistered(user, "email")
+		return "", user, nil
 	}
 
 	// 生成token

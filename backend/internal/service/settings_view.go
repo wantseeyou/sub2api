@@ -15,6 +15,12 @@ type SystemSettings struct {
 	UpdateProxyID                       int64 // 更新代理：0 沿用启动配置，-1 本机直连，正数为代理 ID。
 	RegistrationEnabled                 bool
 	EmailVerifyEnabled                  bool
+	SkipHomepage                        bool    // 跳过首页
+	RegistrationUsernameRequired        bool    // 普通注册要求用户名
+	RegistrationEmailDropdown           bool    // 注册邮箱后缀下拉
+	RegistrationGroupEnabled            bool    // 注册必须选择一个分组
+	RegistrationAutoActivate            bool    // 选组注册免审核
+	RegistrationGroupIDs                []int64 // 注册开放分组 ID
 	RegistrationEmailSuffixWhitelist    []string
 	RegistrationEmailDomainQuotaEnabled bool // 白名单非空时放行非白名单域名限量注册（默认关闭）
 	PromoCodeEnabled                    bool
@@ -345,6 +351,11 @@ type PublicSettings struct {
 	RegistrationEnabled                 bool
 	EmailVerifyEnabled                  bool
 	ForceEmailOnThirdPartySignup        bool
+	SkipHomepage                        bool                // 跳过首页
+	RegistrationUsernameRequired        bool                // 普通注册要求用户名
+	RegistrationEmailDropdown           bool                // 注册邮箱后缀下拉
+	RegistrationGroupEnabled            bool                // 注册必须选择一个分组
+	RegistrationGroups                  []RegistrationGroup // 当前可选注册分组
 	RegistrationEmailSuffixWhitelist    []string
 	RegistrationEmailDomainQuotaEnabled bool
 	PromoCodeEnabled                    bool

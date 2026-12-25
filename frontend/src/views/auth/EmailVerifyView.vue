@@ -244,6 +244,8 @@ type PendingOAuthCreateAccountResponse = {
 }
 
 const email = ref<string>('')
+const username = ref<string>()
+const groupIds = ref<number[]>()
 const password = ref<string>('')
 const initialTurnstileToken = ref<string>('')
 const initialTencentCaptchaRandstr = ref<string>('')
@@ -332,6 +334,8 @@ onMounted(async () => {
     try {
       const registerData = JSON.parse(registerDataStr)
       email.value = registerData.email || ''
+      username.value = registerData.username
+      groupIds.value = registerData.group_ids
       password.value = registerData.password || ''
       initialTurnstileToken.value =
         registerData.tencent_captcha_ticket || registerData.turnstile_token || ''
@@ -673,6 +677,7 @@ async function handleVerify(): Promise<void> {
   isLoading.value = true
 
   try {
+    let pendingReview = false
     if (isPendingOAuthFlow()) {
       const payload: Record<string, unknown> = {
         email: email.value,
@@ -719,7 +724,9 @@ async function handleVerify(): Promise<void> {
       authStore.clearPendingAuthSession?.()
     } else {
       // Register with verification code
-      await authStore.register({
+      const user = await authStore.register({
+        username: username.value,
+        group_ids: groupIds.value,
         email: email.value,
         password: password.value,
         verify_code: verifyCode.value.trim(),
@@ -733,11 +740,18 @@ async function handleVerify(): Promise<void> {
         invitation_code: invitationCode.value || undefined,
         ...(affCode.value ? { aff_code: affCode.value } : {})
       })
+      pendingReview = user === null
     }
 
     // Clear session data
     sessionStorage.removeItem('register_data')
     clearAllAffiliateReferralCodes()
+
+    if (pendingReview) {
+      appStore.showSuccess(t('auth.registrationPending'))
+      await router.push('/login')
+      return
+    }
 
     // Show success toast
     appStore.showSuccess(t('auth.accountCreatedSuccess', { siteName: siteName.value }))
@@ -745,6 +759,11 @@ async function handleVerify(): Promise<void> {
     // Redirect to dashboard
     await router.push(pendingRedirect.value || '/dashboard')
   } catch (error: unknown) {
+    if (extractApiErrorCode(error) === 'REGISTRATION_GROUP_INVALID') {
+      appStore.showError(t('auth.registrationGroupInvalid'))
+      handleBack()
+      return
+    }
     errorMessage.value = buildRegistrationErrorMessage(error, t('auth.verifyFailed'))
 
     appStore.showError(errorMessage.value)

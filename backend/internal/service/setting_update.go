@@ -165,8 +165,18 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	updates := make(map[string]string)
 
 	// 注册设置
+	updates[SettingKeySkipHomepage] = strconv.FormatBool(settings.SkipHomepage)
+	updates[SettingKeyRegistrationUsernameRequired] = strconv.FormatBool(settings.RegistrationUsernameRequired)
+	updates[SettingKeyRegistrationEmailDropdown] = strconv.FormatBool(settings.RegistrationEmailDropdown)
+	updates[SettingKeyRegistrationGroupEnabled] = strconv.FormatBool(settings.RegistrationGroupEnabled)
+	updates[SettingKeyRegistrationAutoActivate] = strconv.FormatBool(settings.RegistrationAutoActivate)
 	updates[SettingKeyRegistrationEnabled] = strconv.FormatBool(settings.RegistrationEnabled)
 	updates[SettingKeyEmailVerifyEnabled] = strconv.FormatBool(settings.EmailVerifyEnabled)
+	groupIDs, err := json.Marshal(settings.RegistrationGroupIDs)
+	if err != nil {
+		return nil, fmt.Errorf("marshal registration groups: %w", err)
+	}
+	updates[SettingKeyRegistrationGroupIDs] = string(groupIDs)
 	registrationEmailSuffixWhitelistJSON, err := json.Marshal(settings.RegistrationEmailSuffixWhitelist)
 	if err != nil {
 		return nil, fmt.Errorf("marshal registration email suffix whitelist: %w", err)

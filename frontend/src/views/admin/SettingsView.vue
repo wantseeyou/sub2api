@@ -1496,6 +1496,14 @@
                 </p>
               </div>
 
+              <div class="flex items-center justify-between gap-4">
+                <div>
+                  <label class="font-medium text-gray-900 dark:text-white">{{ t("admin.settings.registration.emailDropdown") }}</label>
+                  <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t("admin.settings.registration.emailDropdownHint") }}</p>
+                </div>
+                <Toggle v-model="form.registration_email_dropdown" :aria-label="t('admin.settings.registration.emailDropdown')" />
+              </div>
+
               <!-- Email Domain Quota -->
               <div
                 class="flex items-center justify-between border-t border-gray-100 pt-4 dark:border-dark-700"
@@ -6448,6 +6456,22 @@
               </p>
             </div>
             <div class="space-y-6 p-6">
+              <div class="flex items-center justify-between gap-4">
+                <div>
+                  <label class="font-medium text-gray-900 dark:text-white">{{ t("admin.settings.registration.skipHomepage") }}</label>
+                  <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t("admin.settings.registration.skipHomepageHint") }}</p>
+                </div>
+                <Toggle v-model="form.skip_homepage" :aria-label="t('admin.settings.registration.skipHomepage')" />
+              </div>
+
+              <div class="flex items-center justify-between gap-4">
+                <div>
+                  <label class="font-medium text-gray-900 dark:text-white">{{ t("admin.settings.registration.usernameRequired") }}</label>
+                  <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t("admin.settings.registration.usernameRequiredHint") }}</p>
+                </div>
+                <Toggle v-model="form.registration_username_required" :aria-label="t('admin.settings.registration.usernameRequired')" />
+              </div>
+
               <!-- Backend Mode -->
               <div
                 class="flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-900/20"
@@ -9870,6 +9894,9 @@ type SettingsForm = Omit<
   | "openai_oauth_scheduling_rate_multiplier"
 > & {
   /** Form always binds a concrete boolean (SystemSettings marks this optional). */
+  skip_homepage: boolean;
+  registration_username_required: boolean;
+  registration_email_dropdown: boolean;
   channel_monitor_hide_throughput: boolean;
   channel_monitor_show_quota: boolean;
   channel_monitor_hide_user_ranking: boolean;
@@ -9927,6 +9954,9 @@ function platformQuotaRows(map: DefaultPlatformQuotasMap | undefined): string[] 
 }
 
 const form = reactive<SettingsForm>({
+  skip_homepage: false,
+  registration_username_required: false,
+  registration_email_dropdown: false,
   registration_enabled: true,
   email_verify_enabled: false,
   registration_email_suffix_whitelist: [],
@@ -11678,6 +11708,9 @@ async function saveSettings() {
     }
 
     const payload: UpdateSettingsRequest = {
+      skip_homepage: form.skip_homepage,
+      registration_username_required: form.registration_username_required,
+      registration_email_dropdown: form.registration_email_dropdown,
       registration_enabled: form.registration_enabled,
       email_verify_enabled: form.email_verify_enabled,
       registration_email_suffix_whitelist:

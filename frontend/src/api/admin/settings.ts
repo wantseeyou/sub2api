@@ -450,6 +450,12 @@ export interface SystemSettings {
   // Registration settings
   registration_enabled: boolean;
   email_verify_enabled: boolean;
+  skip_homepage?: boolean;
+  registration_username_required?: boolean;
+  registration_email_dropdown?: boolean;
+  registration_group_enabled?: boolean;
+  registration_auto_activate?: boolean;
+  registration_group_ids?: number[];
   registration_email_suffix_whitelist: string[];
   registration_email_domain_quota_enabled: boolean;
   promo_code_enabled: boolean;
@@ -823,6 +829,12 @@ export interface SystemSettings {
 export interface UpdateSettingsRequest {
   registration_enabled?: boolean;
   email_verify_enabled?: boolean;
+  skip_homepage?: boolean;
+  registration_username_required?: boolean;
+  registration_email_dropdown?: boolean;
+  registration_group_enabled?: boolean;
+  registration_auto_activate?: boolean;
+  registration_group_ids?: number[];
   registration_email_suffix_whitelist?: string[];
   registration_email_domain_quota_enabled?: boolean;
   promo_code_enabled?: boolean;

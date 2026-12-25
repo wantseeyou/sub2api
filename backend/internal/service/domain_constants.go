@@ -236,6 +236,12 @@ const (
 	// 注册设置
 	SettingKeyRegistrationEnabled              = "registration_enabled"                // 是否开放注册
 	SettingKeyEmailVerifyEnabled               = "email_verify_enabled"                // 是否开启邮件验证
+	SettingKeySkipHomepage                     = "skip_homepage"                       // 跳过首页
+	SettingKeyRegistrationUsernameRequired     = "registration_username_required"      // 普通注册要求用户名
+	SettingKeyRegistrationEmailDropdown        = "registration_email_dropdown"         // 注册邮箱后缀下拉
+	SettingKeyRegistrationGroupEnabled         = "registration_group_enabled"          // 注册必须选择一个分组
+	SettingKeyRegistrationAutoActivate         = "registration_auto_activate"          // 选组注册免审核
+	SettingKeyRegistrationGroupIDs             = "registration_group_ids"              // 注册开放分组 ID
 	SettingKeyRegistrationEmailSuffixWhitelist = "registration_email_suffix_whitelist" // 注册邮箱后缀白名单（JSON 数组）
 	// 白名单非空时，是否放行非白名单域名按主域名限量注册（每域名 1 个账户）。
 	// 默认 false：非白名单域名直接拒绝（白名单严格模式）。

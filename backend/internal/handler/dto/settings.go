@@ -30,6 +30,12 @@ type CustomEndpoint struct {
 type SystemSettings struct {
 	RegistrationEnabled                 bool                     `json:"registration_enabled"`
 	EmailVerifyEnabled                  bool                     `json:"email_verify_enabled"`
+	SkipHomepage                        bool                     `json:"skip_homepage"`                  // 跳过首页
+	RegistrationUsernameRequired        bool                     `json:"registration_username_required"` // 普通注册要求用户名
+	RegistrationEmailDropdown           bool                     `json:"registration_email_dropdown"`    // 注册邮箱后缀下拉
+	RegistrationGroupEnabled            bool                     `json:"registration_group_enabled"`     // 注册必须选择一个分组
+	RegistrationAutoActivate            bool                     `json:"registration_auto_activate"`     // 选组注册免审核
+	RegistrationGroupIDs                []int64                  `json:"registration_group_ids"`         // 注册开放分组 ID
 	RegistrationEmailSuffixWhitelist    []string                 `json:"registration_email_suffix_whitelist"`
 	RegistrationEmailDomainQuotaEnabled bool                     `json:"registration_email_domain_quota_enabled"`
 	PromoCodeEnabled                    bool                     `json:"promo_code_enabled"`
@@ -380,59 +386,64 @@ type DefaultSubscriptionSetting struct {
 }
 
 type PublicSettings struct {
-	RegistrationEnabled                 bool                     `json:"registration_enabled"`
-	EmailVerifyEnabled                  bool                     `json:"email_verify_enabled"`
-	ForceEmailOnThirdPartySignup        bool                     `json:"force_email_on_third_party_signup"`
-	RegistrationEmailSuffixWhitelist    []string                 `json:"registration_email_suffix_whitelist"`
-	RegistrationEmailDomainQuotaEnabled bool                     `json:"registration_email_domain_quota_enabled"`
-	PromoCodeEnabled                    bool                     `json:"promo_code_enabled"`
-	PasswordResetEnabled                bool                     `json:"password_reset_enabled"`
-	InvitationCodeEnabled               bool                     `json:"invitation_code_enabled"`
-	TotpEnabled                         bool                     `json:"totp_enabled"` // TOTP 双因素认证
-	PasskeyEnabled                      bool                     `json:"passkey_enabled"`
-	LoginAgreementEnabled               bool                     `json:"login_agreement_enabled"`
-	LoginAgreementMode                  string                   `json:"login_agreement_mode"`
-	LoginAgreementUpdatedAt             string                   `json:"login_agreement_updated_at"`
-	LoginAgreementRevision              string                   `json:"login_agreement_revision"`
-	LoginAgreementDocuments             []LoginAgreementDocument `json:"login_agreement_documents"`
-	TurnstileEnabled                    bool                     `json:"turnstile_enabled"`
-	TurnstileSiteKey                    string                   `json:"turnstile_site_key"`
-	TencentCaptchaEnabled               bool                     `json:"tencent_captcha_enabled"`
-	TencentCaptchaAppID                 string                   `json:"tencent_captcha_app_id"`
-	TencentCaptchaRegion                string                   `json:"tencent_captcha_region"`
-	AliyunCaptchaEnabled                bool                     `json:"aliyun_captcha_enabled"`
-	AliyunCaptchaSceneID                string                   `json:"aliyun_captcha_scene_id"`
-	AliyunCaptchaPrefix                 string                   `json:"aliyun_captcha_prefix"`
-	AliyunCaptchaRegion                 string                   `json:"aliyun_captcha_region"`
-	SiteName                            string                   `json:"site_name"`
-	SiteLogo                            string                   `json:"site_logo"`
-	SiteSubtitle                        string                   `json:"site_subtitle"`
-	APIBaseURL                          string                   `json:"api_base_url"`
-	ContactInfo                         string                   `json:"contact_info"`
-	DocURL                              string                   `json:"doc_url"`
-	HomeContent                         string                   `json:"home_content"`
-	CompactHomeEnabled                  bool                     `json:"compact_home_enabled"`
-	HideCcsImportButton                 bool                     `json:"hide_ccs_import_button"`
-	UsageLeaderboardEnabled             bool                     `json:"usage_leaderboard_enabled"` // 是否展示用户用量排行榜
-	PurchaseSubscriptionEnabled         bool                     `json:"purchase_subscription_enabled"`
-	PurchaseSubscriptionURL             string                   `json:"purchase_subscription_url"`
-	TableDefaultPageSize                int                      `json:"table_default_page_size"`
-	TablePageSizeOptions                []int                    `json:"table_page_size_options"`
-	CustomMenuItems                     []CustomMenuItem         `json:"custom_menu_items"`
-	CustomEndpoints                     []CustomEndpoint         `json:"custom_endpoints"`
-	DingTalkOAuthEnabled                bool                     `json:"dingtalk_oauth_enabled"`
-	LinuxDoOAuthEnabled                 bool                     `json:"linuxdo_oauth_enabled"`
-	WeChatOAuthEnabled                  bool                     `json:"wechat_oauth_enabled"`
-	WeChatOAuthOpenEnabled              bool                     `json:"wechat_oauth_open_enabled"`
-	WeChatOAuthMPEnabled                bool                     `json:"wechat_oauth_mp_enabled"`
-	WeChatOAuthMobileEnabled            bool                     `json:"wechat_oauth_mobile_enabled"`
-	OIDCOAuthEnabled                    bool                     `json:"oidc_oauth_enabled"`
-	OIDCOAuthProviderName               string                   `json:"oidc_oauth_provider_name"`
-	GitHubOAuthEnabled                  bool                     `json:"github_oauth_enabled"`
-	GoogleOAuthEnabled                  bool                     `json:"google_oauth_enabled"`
-	BackendModeEnabled                  bool                     `json:"backend_mode_enabled"`
-	MCPEnabled                          bool                     `json:"mcp_enabled"`
-	PaymentEnabled                      bool                     `json:"payment_enabled"`
+	RegistrationEnabled                 bool                        `json:"registration_enabled"`
+	EmailVerifyEnabled                  bool                        `json:"email_verify_enabled"`
+	ForceEmailOnThirdPartySignup        bool                        `json:"force_email_on_third_party_signup"`
+	SkipHomepage                        bool                        `json:"skip_homepage"`                  // 跳过首页
+	RegistrationUsernameRequired        bool                        `json:"registration_username_required"` // 普通注册要求用户名
+	RegistrationEmailDropdown           bool                        `json:"registration_email_dropdown"`    // 注册邮箱后缀下拉
+	RegistrationGroupEnabled            bool                        `json:"registration_group_enabled"`     // 注册必须选择一个分组
+	RegistrationGroups                  []service.RegistrationGroup `json:"registration_groups"`            // 当前可选注册分组
+	RegistrationEmailSuffixWhitelist    []string                    `json:"registration_email_suffix_whitelist"`
+	RegistrationEmailDomainQuotaEnabled bool                        `json:"registration_email_domain_quota_enabled"`
+	PromoCodeEnabled                    bool                        `json:"promo_code_enabled"`
+	PasswordResetEnabled                bool                        `json:"password_reset_enabled"`
+	InvitationCodeEnabled               bool                        `json:"invitation_code_enabled"`
+	TotpEnabled                         bool                        `json:"totp_enabled"` // TOTP 双因素认证
+	PasskeyEnabled                      bool                        `json:"passkey_enabled"`
+	LoginAgreementEnabled               bool                        `json:"login_agreement_enabled"`
+	LoginAgreementMode                  string                      `json:"login_agreement_mode"`
+	LoginAgreementUpdatedAt             string                      `json:"login_agreement_updated_at"`
+	LoginAgreementRevision              string                      `json:"login_agreement_revision"`
+	LoginAgreementDocuments             []LoginAgreementDocument    `json:"login_agreement_documents"`
+	TurnstileEnabled                    bool                        `json:"turnstile_enabled"`
+	TurnstileSiteKey                    string                      `json:"turnstile_site_key"`
+	TencentCaptchaEnabled               bool                        `json:"tencent_captcha_enabled"`
+	TencentCaptchaAppID                 string                      `json:"tencent_captcha_app_id"`
+	TencentCaptchaRegion                string                      `json:"tencent_captcha_region"`
+	AliyunCaptchaEnabled                bool                        `json:"aliyun_captcha_enabled"`
+	AliyunCaptchaSceneID                string                      `json:"aliyun_captcha_scene_id"`
+	AliyunCaptchaPrefix                 string                      `json:"aliyun_captcha_prefix"`
+	AliyunCaptchaRegion                 string                      `json:"aliyun_captcha_region"`
+	SiteName                            string                      `json:"site_name"`
+	SiteLogo                            string                      `json:"site_logo"`
+	SiteSubtitle                        string                      `json:"site_subtitle"`
+	APIBaseURL                          string                      `json:"api_base_url"`
+	ContactInfo                         string                      `json:"contact_info"`
+	DocURL                              string                      `json:"doc_url"`
+	HomeContent                         string                      `json:"home_content"`
+	CompactHomeEnabled                  bool                        `json:"compact_home_enabled"`
+	HideCcsImportButton                 bool                        `json:"hide_ccs_import_button"`
+	UsageLeaderboardEnabled             bool                        `json:"usage_leaderboard_enabled"` // 是否展示用户用量排行榜
+	PurchaseSubscriptionEnabled         bool                        `json:"purchase_subscription_enabled"`
+	PurchaseSubscriptionURL             string                      `json:"purchase_subscription_url"`
+	TableDefaultPageSize                int                         `json:"table_default_page_size"`
+	TablePageSizeOptions                []int                       `json:"table_page_size_options"`
+	CustomMenuItems                     []CustomMenuItem            `json:"custom_menu_items"`
+	CustomEndpoints                     []CustomEndpoint            `json:"custom_endpoints"`
+	DingTalkOAuthEnabled                bool                        `json:"dingtalk_oauth_enabled"`
+	LinuxDoOAuthEnabled                 bool                        `json:"linuxdo_oauth_enabled"`
+	WeChatOAuthEnabled                  bool                        `json:"wechat_oauth_enabled"`
+	WeChatOAuthOpenEnabled              bool                        `json:"wechat_oauth_open_enabled"`
+	WeChatOAuthMPEnabled                bool                        `json:"wechat_oauth_mp_enabled"`
+	WeChatOAuthMobileEnabled            bool                        `json:"wechat_oauth_mobile_enabled"`
+	OIDCOAuthEnabled                    bool                        `json:"oidc_oauth_enabled"`
+	OIDCOAuthProviderName               string                      `json:"oidc_oauth_provider_name"`
+	GitHubOAuthEnabled                  bool                        `json:"github_oauth_enabled"`
+	GoogleOAuthEnabled                  bool                        `json:"google_oauth_enabled"`
+	BackendModeEnabled                  bool                        `json:"backend_mode_enabled"`
+	MCPEnabled                          bool                        `json:"mcp_enabled"`
+	PaymentEnabled                      bool                        `json:"payment_enabled"`
 	// PaymentBalanceDisabled mirrors the payment-config BALANCE_PAYMENT_DISABLED switch so the
 	// user shell can derive the site billing mode (recharge & subscription / recharge only /
 	// subscription only) before any authenticated checkout call.

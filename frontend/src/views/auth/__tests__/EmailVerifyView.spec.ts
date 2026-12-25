@@ -800,6 +800,39 @@ describe('EmailVerifyView', () => {
     expect(showSuccessMock).not.toHaveBeenCalled()
   })
 
+  it.each(['pending', 'invalid'])('邮箱验证后保留选组并处理审核或分组失效：%s', async outcome => {
+    const registration = { email: 'user@example.com', password: 'secret-456', username: '张三', group_ids: [12] }
+    sessionStorage.setItem('register_data', JSON.stringify(registration))
+    if (outcome === 'pending') registerMock.mockResolvedValueOnce(null)
+    else registerMock.mockRejectedValueOnce({ reason: 'REGISTRATION_GROUP_INVALID' })
+    const wrapper = mount(EmailVerifyView, {
+      global: {
+        stubs: {
+          AuthLayout: { template: '<div><slot /></div>' },
+          Icon: true,
+          TurnstileWidget: true,
+          transition: false,
+        },
+      },
+    })
+    await flushPromises()
+    expect(sendVerifyCodeMock).toHaveBeenCalledWith(expect.objectContaining({ email: registration.email }))
+    await wrapper.get('#code').setValue('654321')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(registerMock).toHaveBeenCalledWith(expect.objectContaining({ ...registration, verify_code: '654321' }))
+    expect(sessionStorage.getItem('register_data')).toBeNull()
+    expect(setTokenMock).not.toHaveBeenCalled()
+    if (outcome === 'pending') {
+      expect(showSuccessMock).toHaveBeenCalledWith('auth.registrationPending')
+      expect(pushMock.mock.calls).toEqual([['/login']])
+    } else {
+      expect(showErrorMock).toHaveBeenCalledWith('auth.registrationGroupInvalid')
+      expect(pushMock.mock.calls).toEqual([['/register']])
+    }
+    wrapper.unmount()
+  })
+
   it('keeps the normal email registration flow unchanged', async () => {
     sessionStorage.setItem(
       'register_data',

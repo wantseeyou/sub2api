@@ -89,7 +89,7 @@ function mountRegister() {
         WechatOAuthSection: true,
         OidcOAuthSection: true,
         RouterLink: true,
-        transition: false
+        teleport: true
       }
     }
   })
@@ -107,6 +107,128 @@ describe('RegisterView', () => {
     verifyActionMock.mockResolvedValue({ token: 'ticket', randstr: 'randstr' })
     getPublicSettingsMock.mockResolvedValue(publicSettings)
     registerMock.mockResolvedValue({})
+  })
+
+  // 填好通用字段，保留真实下拉组件和表单提交流程。
+  async function prepareRegistration(settings: Record<string, unknown>, email = 'user@example.com') {
+    getPublicSettingsMock.mockResolvedValueOnce({ ...publicSettings, turnstile_enabled: false, ...settings })
+    const wrapper = mountRegister()
+    await flushPromises()
+    await wrapper.get('#email').setValue(email)
+    await wrapper.get('#password').setValue('secret-123')
+    await wrapper.get('#confirmPassword').setValue('secret-123')
+    return wrapper
+  }
+
+  const groupSettings = {
+    registration_group_enabled: true,
+    registration_groups: [{ id: 12, name: '专属组' }, { id: 25, name: '科研组' }]
+  }
+  const suffixSettings = {
+    registration_email_dropdown: true,
+    registration_email_suffix_whitelist: ['@example.com', '*.edu.cn', 'example.com']
+  }
+
+  it('选组注册强制填写姓名和单个分组，分组失效后允许更换并等待审核', async () => {
+    const wrapper = await prepareRegistration(groupSettings)
+    await wrapper.get('#username').setValue('   ')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.text()).toContain('auth.usernameRequired')
+    expect(wrapper.get('#registration-group').classes()).toContain('select-trigger-error')
+    await wrapper.get('#username').setValue(' 张三 ')
+    await wrapper.get('form').trigger('submit')
+    expect(registerMock).not.toHaveBeenCalled()
+
+    await wrapper.get('#registration-group').trigger('click')
+    await wrapper.get('[role=option]').trigger('click')
+    await flushPromises()
+    registerMock.mockRejectedValueOnce({ reason: 'REGISTRATION_GROUP_INVALID' })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('auth.registrationGroupInvalid')
+    await wrapper.get('#registration-group').trigger('click')
+    const options = wrapper.findAll('[role=option]')
+    expect(options).toHaveLength(1)
+    expect(options[0].text()).toContain('科研组')
+    await options[0].trigger('click')
+    await flushPromises()
+    registerMock.mockResolvedValueOnce(null)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(registerMock).toHaveBeenLastCalledWith(expect.objectContaining({ username: '张三', group_ids: [25] }))
+    expect(appStoreMock.showSuccess).toHaveBeenCalledWith('auth.registrationPending')
+    expect(pushMock.mock.calls).toEqual([['/login']])
+    wrapper.unmount()
+  })
+
+  it('开启选组但没有可用分组时不能退回普通注册', async () => {
+    const wrapper = await prepareRegistration({ registration_group_enabled: true, registration_groups: [] })
+    await wrapper.get('#username').setValue('张三')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.text()).toContain('auth.noRegistrationGroup')
+    expect(registerMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('关闭下拉时仍按白名单限制完整邮箱', async () => {
+    const wrapper = await prepareRegistration({ ...suffixSettings, registration_email_dropdown: false }, 'user')
+    expect(wrapper.find('#email-suffix').exists()).toBe(false)
+    await wrapper.get('#email').setValue('user@invalid.com')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.text()).toContain('auth.emailSuffixNotAllowedWithAllowed')
+    expect(registerMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('仅显示去重的精确后缀，选组和完整邮箱传递给验证页', async () => {
+    const wrapper = await prepareRegistration({ ...suffixSettings, ...groupSettings, email_verify_enabled: true }, 'user')
+    await wrapper.get('#username').setValue('张三')
+    await wrapper.get('#registration-group').trigger('click')
+    await wrapper.get('[role=option]').trigger('click')
+    await flushPromises()
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.text()).toContain('auth.chooseEmailSuffix')
+    expect(pushMock).not.toHaveBeenCalled()
+    await wrapper.get('#email-suffix').trigger('click')
+    const options = wrapper.findAll('[role=option]')
+    expect(options).toHaveLength(1)
+    expect(options[0].text()).toContain('@example.com')
+    await options[0].trigger('click')
+    await flushPromises()
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(JSON.parse(sessionStorage.getItem('register_data')!)).toMatchObject({
+      email: 'user@example.com', group_ids: [12], username: '张三'
+    })
+    expect(pushMock).toHaveBeenCalledWith('/email-verify')
+    wrapper.unmount()
+  })
+
+  it('普通注册可直接输入通配域名地址，按开关和 UTF-8 字节数校验用户名', async () => {
+    const wrapper = await prepareRegistration({ ...suffixSettings, registration_username_required: true }, 'user@uni.edu.cn')
+    expect(wrapper.find('#email-suffix').exists()).toBe(false)
+    expect(wrapper.find('#registration-group').exists()).toBe(false)
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.text()).toContain('auth.usernameRequired')
+    await wrapper.get('#username').setValue('张'.repeat(34))
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.text()).toContain('auth.usernameInvalid')
+    expect(registerMock).not.toHaveBeenCalled()
+    const username = '张'.repeat(33) + 'a'
+    await wrapper.get('#username').setValue(username)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(registerMock).toHaveBeenCalledWith(expect.objectContaining({ username, email: 'user@uni.edu.cn' }))
+    expect(pushMock).toHaveBeenCalledWith('/dashboard')
+    wrapper.unmount()
+  })
+
+  it.each([{ domains: [] }, { domains: ['*.edu.cn'] }])('没有精确域名时仅显示原有邮箱字段：$domains', async ({ domains }) => {
+    const wrapper = await prepareRegistration({ registration_email_dropdown: true, registration_email_suffix_whitelist: domains }, 'user')
+    expect(wrapper.get('#email').attributes('type')).toBe('email')
+    expect(wrapper.find('#email-suffix').exists()).toBe(false)
+    expect(wrapper.find('#username').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('does not flash the promo-code field before disabled settings finish loading', async () => {

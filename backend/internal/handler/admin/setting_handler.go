@@ -135,6 +135,12 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 	payload := dto.SystemSettings{
 		RegistrationEnabled:                                    settings.RegistrationEnabled,
 		EmailVerifyEnabled:                                     settings.EmailVerifyEnabled,
+		SkipHomepage:                                           settings.SkipHomepage,
+		RegistrationUsernameRequired:                           settings.RegistrationUsernameRequired,
+		RegistrationEmailDropdown:                              settings.RegistrationEmailDropdown,
+		RegistrationGroupEnabled:                               settings.RegistrationGroupEnabled,
+		RegistrationAutoActivate:                               settings.RegistrationAutoActivate,
+		RegistrationGroupIDs:                                   settings.RegistrationGroupIDs,
 		RegistrationEmailSuffixWhitelist:                       settings.RegistrationEmailSuffixWhitelist,
 		RegistrationEmailDomainQuotaEnabled:                    settings.RegistrationEmailDomainQuotaEnabled,
 		PromoCodeEnabled:                                       settings.PromoCodeEnabled,

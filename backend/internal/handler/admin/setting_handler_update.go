@@ -26,6 +26,12 @@ type UpdateSettingsRequest struct {
 	// 注册设置
 	RegistrationEnabled                 bool                         `json:"registration_enabled"`
 	EmailVerifyEnabled                  bool                         `json:"email_verify_enabled"`
+	SkipHomepage                        bool                         `json:"skip_homepage"`                  // 跳过首页
+	RegistrationUsernameRequired        bool                         `json:"registration_username_required"` // 普通注册要求用户名
+	RegistrationEmailDropdown           bool                         `json:"registration_email_dropdown"`    // 注册邮箱后缀下拉
+	RegistrationGroupEnabled            bool                         `json:"registration_group_enabled"`     // 注册必须选择一个分组
+	RegistrationAutoActivate            bool                         `json:"registration_auto_activate"`     // 选组注册免审核
+	RegistrationGroupIDs                []int64                      `json:"registration_group_ids"`         // 注册开放分组 ID
 	RegistrationEmailSuffixWhitelist    []string                     `json:"registration_email_suffix_whitelist"`
 	RegistrationEmailDomainQuotaEnabled *bool                        `json:"registration_email_domain_quota_enabled"` // 非白名单域名限量注册开关（省略=保持现值）
 	PromoCodeEnabled                    bool                         `json:"promo_code_enabled"`
@@ -530,6 +536,42 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
+	}
+	if _, sent := sentFields[service.SettingKeySkipHomepage]; !sent {
+		req.SkipHomepage = previousSettings.SkipHomepage
+	}
+	if _, sent := sentFields[service.SettingKeyRegistrationUsernameRequired]; !sent {
+		req.RegistrationUsernameRequired = previousSettings.RegistrationUsernameRequired
+	}
+	if _, sent := sentFields[service.SettingKeyRegistrationEmailDropdown]; !sent {
+		req.RegistrationEmailDropdown = previousSettings.RegistrationEmailDropdown
+	}
+	if _, sent := sentFields[service.SettingKeyRegistrationGroupEnabled]; !sent {
+		req.RegistrationGroupEnabled = previousSettings.RegistrationGroupEnabled
+	}
+	if _, sent := sentFields[service.SettingKeyRegistrationAutoActivate]; !sent {
+		req.RegistrationAutoActivate = previousSettings.RegistrationAutoActivate
+	}
+	if _, sent := sentFields[service.SettingKeyRegistrationGroupIDs]; !sent {
+		req.RegistrationGroupIDs = previousSettings.RegistrationGroupIDs
+	}
+	// 仅在修改开放范围时校验，避免失效旧分组阻塞其他设置保存。
+	_, toggleSent := sentFields[service.SettingKeyRegistrationGroupEnabled]
+	_, groupsSent := sentFields[service.SettingKeyRegistrationGroupIDs]
+	if req.RegistrationGroupEnabled && (toggleSent || groupsSent) {
+		if len(req.RegistrationGroupIDs) == 0 {
+			response.BadRequest(c, "请选择至少一个注册分组")
+			return
+		}
+		groups, err := h.settingService.ListRegistrationGroups(c.Request.Context(), req.RegistrationGroupIDs)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		if len(groups) != len(req.RegistrationGroupIDs) {
+			response.BadRequest(c, "注册分组重复或已失效，请重新选择")
+			return
+		}
 	}
 	// 省略排行榜开关时保留内存中的现值，使设置审计与未写入该字段的数据库行为一致。
 	if _, sent := sentFields[service.SettingKeyUsageLeaderboardEnabled]; !sent {
@@ -1568,6 +1610,12 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 
 		RegistrationEnabled:                 req.RegistrationEnabled,
 		EmailVerifyEnabled:                  req.EmailVerifyEnabled,
+		SkipHomepage:                        req.SkipHomepage,
+		RegistrationUsernameRequired:        req.RegistrationUsernameRequired,
+		RegistrationEmailDropdown:           req.RegistrationEmailDropdown,
+		RegistrationGroupEnabled:            req.RegistrationGroupEnabled,
+		RegistrationAutoActivate:            req.RegistrationAutoActivate,
+		RegistrationGroupIDs:                req.RegistrationGroupIDs,
 		RegistrationEmailSuffixWhitelist:    req.RegistrationEmailSuffixWhitelist,
 		RegistrationEmailDomainQuotaEnabled: registrationEmailDomainQuotaEnabled,
 		PromoCodeEnabled:                    req.PromoCodeEnabled,
@@ -2281,6 +2329,12 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	payload := dto.SystemSettings{
 		RegistrationEnabled:                                    updatedSettings.RegistrationEnabled,
 		EmailVerifyEnabled:                                     updatedSettings.EmailVerifyEnabled,
+		SkipHomepage:                                           updatedSettings.SkipHomepage,
+		RegistrationUsernameRequired:                           updatedSettings.RegistrationUsernameRequired,
+		RegistrationEmailDropdown:                              updatedSettings.RegistrationEmailDropdown,
+		RegistrationGroupEnabled:                               updatedSettings.RegistrationGroupEnabled,
+		RegistrationAutoActivate:                               updatedSettings.RegistrationAutoActivate,
+		RegistrationGroupIDs:                                   updatedSettings.RegistrationGroupIDs,
 		RegistrationEmailSuffixWhitelist:                       updatedSettings.RegistrationEmailSuffixWhitelist,
 		RegistrationEmailDomainQuotaEnabled:                    updatedSettings.RegistrationEmailDomainQuotaEnabled,
 		PromoCodeEnabled:                                       updatedSettings.PromoCodeEnabled,

@@ -328,6 +328,12 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result := &SystemSettings{
 		RegistrationEnabled:                    settings[SettingKeyRegistrationEnabled] == "true",
 		EmailVerifyEnabled:                     emailVerifyEnabled,
+		SkipHomepage:                           settings[SettingKeySkipHomepage] == "true",
+		RegistrationUsernameRequired:           settings[SettingKeyRegistrationUsernameRequired] == "true",
+		RegistrationEmailDropdown:              settings[SettingKeyRegistrationEmailDropdown] == "true",
+		RegistrationGroupEnabled:               settings[SettingKeyRegistrationGroupEnabled] == "true",
+		RegistrationAutoActivate:               settings[SettingKeyRegistrationAutoActivate] == "true",
+		RegistrationGroupIDs:                   registrationGroupIDs(settings[SettingKeyRegistrationGroupIDs]),
 		RegistrationEmailSuffixWhitelist:       ParseRegistrationEmailSuffixWhitelist(settings[SettingKeyRegistrationEmailSuffixWhitelist]),
 		RegistrationEmailDomainQuotaEnabled:    settings[SettingKeyRegistrationEmailDomainQuotaEnabled] == "true",
 		PromoCodeEnabled:                       settings[SettingKeyPromoCodeEnabled] != "false", // 默认启用

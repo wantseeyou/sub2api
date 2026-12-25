@@ -156,6 +156,11 @@ func (s *SettingService) GetFrontendURL(ctx context.Context) string {
 // GetPublicSettings 获取公开设置（无需登录）
 func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings, error) {
 	keys := []string{
+		SettingKeySkipHomepage,
+		SettingKeyRegistrationUsernameRequired,
+		SettingKeyRegistrationEmailDropdown,
+		SettingKeyRegistrationGroupEnabled,
+		SettingKeyRegistrationGroupIDs,
 		SettingKeyRegistrationEnabled,
 		SettingKeyEmailVerifyEnabled,
 		SettingKeyForceEmailOnThirdPartySignup,
@@ -300,10 +305,19 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		balanceLowNotifyThreshold = v
 	}
 
+	policy, err := s.registrationPolicy(ctx, settings)
+	if err != nil {
+		return nil, err
+	}
 	return &PublicSettings{
+		RegistrationGroups:                  policy.Groups,
 		RegistrationEnabled:                 settings[SettingKeyRegistrationEnabled] == "true",
 		EmailVerifyEnabled:                  emailVerifyEnabled,
 		ForceEmailOnThirdPartySignup:        settings[SettingKeyForceEmailOnThirdPartySignup] == "true",
+		SkipHomepage:                        settings[SettingKeySkipHomepage] == "true",
+		RegistrationUsernameRequired:        settings[SettingKeyRegistrationUsernameRequired] == "true",
+		RegistrationEmailDropdown:           settings[SettingKeyRegistrationEmailDropdown] == "true",
+		RegistrationGroupEnabled:            settings[SettingKeyRegistrationGroupEnabled] == "true",
 		RegistrationEmailSuffixWhitelist:    registrationEmailSuffixWhitelist,
 		RegistrationEmailDomainQuotaEnabled: settings[SettingKeyRegistrationEmailDomainQuotaEnabled] == "true",
 		PromoCodeEnabled:                    settings[SettingKeyPromoCodeEnabled] != "false", // 默认启用
@@ -565,6 +579,11 @@ func (s *SettingService) IsUserErrorViewAllowed(ctx context.Context) bool {
 type PublicSettingsInjectionPayload struct {
 	RegistrationEnabled                 bool                     `json:"registration_enabled"`
 	EmailVerifyEnabled                  bool                     `json:"email_verify_enabled"`
+	SkipHomepage                        bool                     `json:"skip_homepage"`                  // 跳过首页
+	RegistrationUsernameRequired        bool                     `json:"registration_username_required"` // 普通注册要求用户名
+	RegistrationEmailDropdown           bool                     `json:"registration_email_dropdown"`    // 注册邮箱后缀下拉
+	RegistrationGroupEnabled            bool                     `json:"registration_group_enabled"`     // 注册必须选择一个分组
+	RegistrationGroups                  []RegistrationGroup      `json:"registration_groups"`            // 当前可选注册分组
 	RegistrationEmailSuffixWhitelist    []string                 `json:"registration_email_suffix_whitelist"`
 	RegistrationEmailDomainQuotaEnabled bool                     `json:"registration_email_domain_quota_enabled"`
 	PromoCodeEnabled                    bool                     `json:"promo_code_enabled"`
@@ -661,6 +680,11 @@ func (s *SettingService) GetPublicSettingsForInjection(ctx context.Context) (any
 	return &PublicSettingsInjectionPayload{
 		RegistrationEnabled:                 settings.RegistrationEnabled,
 		EmailVerifyEnabled:                  settings.EmailVerifyEnabled,
+		SkipHomepage:                        settings.SkipHomepage,
+		RegistrationUsernameRequired:        settings.RegistrationUsernameRequired,
+		RegistrationEmailDropdown:           settings.RegistrationEmailDropdown,
+		RegistrationGroupEnabled:            settings.RegistrationGroupEnabled,
+		RegistrationGroups:                  settings.RegistrationGroups,
 		RegistrationEmailSuffixWhitelist:    settings.RegistrationEmailSuffixWhitelist,
 		RegistrationEmailDomainQuotaEnabled: settings.RegistrationEmailDomainQuotaEnabled,
 		PromoCodeEnabled:                    settings.PromoCodeEnabled,

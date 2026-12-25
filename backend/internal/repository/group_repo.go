@@ -1240,3 +1240,11 @@ func (r *groupRepository) UpdateSortOrders(ctx context.Context, updates []servic
 	}
 	return nil
 }
+
+// ListRegistrationGroups 只读取允许直接授权的有效标准组，避免公开页加载账号统计。
+func (r *groupRepository) ListRegistrationGroups(ctx context.Context, ids []int64) ([]service.RegistrationGroup, error) {
+	groups := []service.RegistrationGroup{}
+	err := r.client.Group.Query().Where(group.IDIn(ids...), group.StatusEQ(service.StatusActive), group.SubscriptionTypeEQ(service.SubscriptionTypeStandard)).
+		Order(dbent.Asc(group.FieldSortOrder), dbent.Asc(group.FieldID)).Select(group.FieldID, group.FieldName).Scan(ctx, &groups)
+	return groups, err
+}

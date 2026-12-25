@@ -167,13 +167,13 @@ export async function login2FA(request: TotpLogin2FARequest): Promise<AuthRespon
   return data
 }
 
-/**
- * User registration
- * @param userData - Registration data (username, email, password)
- * @returns Authentication response with token and user data
- */
-export async function register(userData: RegisterRequest): Promise<AuthResponse> {
-  const { data } = await apiClient.post<AuthResponse>('/auth/register', userData)
+// 待审核响应不包含登录凭据，不能通过登录态持久化流程。
+type RegisterResponse = AuthResponse | { pending_review: true }
+
+// 提交邮箱注册信息，仅在账号已启用时保存登录凭据。
+export async function register(userData: RegisterRequest): Promise<RegisterResponse> {
+  const { data } = await apiClient.post<RegisterResponse>('/auth/register', userData)
+  if ('pending_review' in data) return data
 
   // Store token and user data
   setAuthToken(data.access_token)

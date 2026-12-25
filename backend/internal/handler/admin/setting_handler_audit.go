@@ -33,6 +33,24 @@ func (h *SettingHandler) auditSettingsUpdate(c *gin.Context, before *service.Sys
 
 func diffSettings(before *service.SystemSettings, after *service.SystemSettings, beforeAuthSourceDefaults *service.AuthSourceDefaultSettings, afterAuthSourceDefaults *service.AuthSourceDefaultSettings, req UpdateSettingsRequest) []string {
 	changed := make([]string, 0, 20)
+	if before.SkipHomepage != after.SkipHomepage {
+		changed = append(changed, "skip_homepage")
+	}
+	if before.RegistrationUsernameRequired != after.RegistrationUsernameRequired {
+		changed = append(changed, "registration_username_required")
+	}
+	if before.RegistrationEmailDropdown != after.RegistrationEmailDropdown {
+		changed = append(changed, "registration_email_dropdown")
+	}
+	if before.RegistrationGroupEnabled != after.RegistrationGroupEnabled {
+		changed = append(changed, "registration_group_enabled")
+	}
+	if before.RegistrationAutoActivate != after.RegistrationAutoActivate {
+		changed = append(changed, "registration_auto_activate")
+	}
+	if !reflect.DeepEqual(before.RegistrationGroupIDs, after.RegistrationGroupIDs) {
+		changed = append(changed, "registration_group_ids")
+	}
 	if before.RegistrationEnabled != after.RegistrationEnabled {
 		changed = append(changed, "registration_enabled")
 	}

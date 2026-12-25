@@ -46,17 +46,19 @@ func NewAuthHandler(cfg *config.Config, authService *service.AuthService, userSe
 	}
 }
 
-// RegisterRequest represents the registration request payload
+// RegisterRequest 表示普通邮箱注册表单，选组开启时必须提交且仅提交一个开放分组。
 type RegisterRequest struct {
-	Email                 string `json:"email" binding:"required,email"`
-	Password              string `json:"password" binding:"required,min=6"`
-	VerifyCode            string `json:"verify_code"`
-	TurnstileToken        string `json:"turnstile_token"`
-	TencentCaptchaTicket  string `json:"tencent_captcha_ticket"`
-	TencentCaptchaRandstr string `json:"tencent_captcha_randstr"`
-	PromoCode             string `json:"promo_code"`      // 注册优惠码
-	InvitationCode        string `json:"invitation_code"` // 邀请码
-	AffCode               string `json:"aff_code"`        // 邀请返利码
+	Username              string  `json:"username"`  // 选组注册或普通注册要求用户名时必填
+	GroupIDs              []int64 `json:"group_ids"` // 用户选择的注册分组，不含系统默认权益
+	Email                 string  `json:"email" binding:"required,email"`
+	Password              string  `json:"password" binding:"required,min=6"`
+	VerifyCode            string  `json:"verify_code"`
+	TurnstileToken        string  `json:"turnstile_token"`
+	TencentCaptchaTicket  string  `json:"tencent_captcha_ticket"`
+	TencentCaptchaRandstr string  `json:"tencent_captcha_randstr"`
+	PromoCode             string  `json:"promo_code"`      // 注册优惠码
+	InvitationCode        string  `json:"invitation_code"` // 邀请码
+	AffCode               string  `json:"aff_code"`        // 邀请返利码
 }
 
 // SendVerifyCodeRequest 发送验证码请求
@@ -174,7 +176,7 @@ func (h *AuthHandler) isBackendModeEnabled(ctx context.Context) bool {
 	return h.settingSvc.IsBackendModeEnabled(ctx)
 }
 
-// Register handles user registration
+// Register 仅为已启用的注册用户签发令牌，待审核时仅返回审核标记。
 // POST /api/v1/auth/register
 func (h *AuthHandler) Register(c *gin.Context) {
 	var req RegisterRequest
@@ -190,7 +192,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
-	_, user, err := h.authService.RegisterWithVerification(
+	_, user, err := h.authService.RegisterEmail(
 		c.Request.Context(),
 		req.Email,
 		req.Password,
@@ -198,12 +200,18 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		req.PromoCode,
 		req.InvitationCode,
 		req.AffCode,
+		req.Username,
+		req.GroupIDs,
 	)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
 
+	if !user.IsActive() {
+		response.Success(c, gin.H{"pending_review": true})
+		return
+	}
 	h.respondWithTokenPair(c, user)
 }
 

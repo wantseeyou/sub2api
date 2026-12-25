@@ -25,6 +25,7 @@ const appStore = vi.hoisted(() => ({
   backendModeEnabled: false,
   publicSettingsLoaded: false,
   cachedPublicSettings: null as null | {
+    skip_homepage?: boolean
     payment_enabled?: boolean
     risk_control_enabled?: boolean
     subscription_enabled?: boolean
@@ -120,6 +121,35 @@ describe('feature route guard', () => {
     appStore.publicSettingsLoaded = false
     appStore.cachedPublicSettings = null
     appStore.fetchPublicSettings.mockReset()
+  })
+
+  it.each([
+    [false, false, '/login'],
+    [true, false, '/dashboard'],
+    [true, true, '/admin/dashboard'],
+  ] as const)('routes home with authenticated=%s admin=%s before rendering', async (authenticated, admin, target) => {
+    authStore.isAuthenticated = authenticated
+    authStore.isAdmin = admin
+    const deferred = createDeferred<{ skip_homepage: boolean }>()
+    appStore.fetchPublicSettings.mockReturnValue(deferred.promise)
+    const { navigation, next } = runGuard({ requiresAuth: false }, '/home')
+    expect(next).not.toHaveBeenCalled()
+    deferred.resolve({ skip_homepage: true })
+    await navigation
+    expect(next).toHaveBeenCalledWith(target)
+  })
+
+  it('keeps the homepage when disabled and registration accessible when enabled', async () => {
+    authStore.isAuthenticated = false
+    appStore.publicSettingsLoaded = true
+    appStore.cachedPublicSettings = { skip_homepage: false }
+    const home = runGuard({ requiresAuth: false }, '/home')
+    await home.navigation
+    expect(home.next).toHaveBeenCalledWith()
+    appStore.cachedPublicSettings.skip_homepage = true
+    const register = runGuard({ requiresAuth: false }, '/register')
+    await register.navigation
+    expect(register.next).toHaveBeenCalledWith()
   })
 
   it('waits for the first public-settings request before deciding payment access', async () => {

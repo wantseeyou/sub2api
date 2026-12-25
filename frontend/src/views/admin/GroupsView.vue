@@ -102,6 +102,7 @@
               <Icon name="arrowsUpDown" size="md" class="mr-2" />
               {{ t("admin.groups.sortOrder") }}
             </button>
+            <RegistrationSettings />
             <button v-permission="'settings.update'" class="btn btn-secondary" data-testid="codex-defaults-open"
               :disabled="codexDefaultsLoading" @click="openCodexDefaults">
               {{ t('admin.groups.codexClientOnly.defaultsTitle') }}
@@ -4291,6 +4292,7 @@ import AppLayout from "@/components/layout/AppLayout.vue";
 import TablePageLayout from "@/components/layout/TablePageLayout.vue";
 import DataTable from "@/components/common/DataTable.vue";
 import Pagination from "@/components/common/Pagination.vue";
+import RegistrationSettings from "@/components/admin/group/RegistrationSettings.vue";
 import Toggle from "@/components/common/Toggle.vue";
 import HelpTooltip from "@/components/common/HelpTooltip.vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";

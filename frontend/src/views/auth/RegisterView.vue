@@ -33,23 +33,92 @@
           <label for="email" class="input-label">
             {{ t('auth.emailLabel') }}
           </label>
-          <div class="relative">
-            <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
-              <Icon name="mail" size="md" class="text-gray-400 dark:text-dark-500" />
+          <div class="flex flex-wrap gap-2">
+            <div class="relative min-w-0 flex-[1_1_10rem]">
+              <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
+                <Icon name="mail" size="md" class="text-gray-400 dark:text-dark-500" />
+              </div>
+              <input
+                id="email"
+                v-model="formData.email"
+                :type="suffixOptions.length ? 'text' : 'email'"
+                inputmode="email"
+                required
+                autofocus
+                autocomplete="email"
+                autocapitalize="none"
+                :disabled="registrationActionDisabled"
+                class="input pl-11"
+                :class="{ 'input-error': errors.email }"
+                :placeholder="t(showSuffix ? 'auth.emailPrefix' : 'auth.emailPlaceholder')"
+                @input="errors.email = ''"
+              />
             </div>
+            <Select
+              v-if="showSuffix"
+              id="email-suffix"
+              v-model="emailSuffix"
+              class="min-w-0 flex-[1_1_11rem]"
+              :options="suffixOptions"
+              :aria-label="t('auth.emailSuffix')"
+              :placeholder="t('auth.chooseEmailSuffix')"
+              :disabled="registrationActionDisabled"
+              :error="!!errors.email"
+              @change="errors.email = ''"
+            >
+              <template #option="{ option, selected }">
+                <span class="min-w-0 [overflow-wrap:anywhere]">{{ option.label }}</span>
+                <Icon v-if="selected" name="check" size="sm" class="shrink-0 text-primary-500" />
+              </template>
+            </Select>
+          </div>
+          <p v-if="showSuffix && emailSuffix" class="input-hint [overflow-wrap:anywhere]">{{ registrationEmail }}</p>
+          <p v-if="errors.email" class="input-error-text [overflow-wrap:anywhere]">{{ errors.email }}</p>
+        </div>
+
+        <div v-if="usernameRequired">
+          <label for="username" class="input-label">{{ t('auth.usernameLabel') }}</label>
+          <div class="relative">
+            <Icon name="user" size="md" class="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 dark:text-dark-500" />
             <input
-              id="email"
-              v-model="formData.email"
-              type="email"
-              required
-              autofocus
-              autocomplete="email"
+              id="username"
+              v-model="formData.username"
+              autocomplete="nickname"
+              aria-required="true"
+              aria-describedby="username-hint"
               :disabled="registrationActionDisabled"
               class="input pl-11"
-              :class="{ 'input-error': errors.email }"
-              :placeholder="t('auth.emailPlaceholder')"
+              :class="{ 'input-error': errors.username }"
+              @input="errors.username = ''"
             />
           </div>
+          <p id="username-hint" class="input-hint">{{ t('auth.usernameHint') }}</p>
+          <p v-if="errors.username" class="input-error-text">{{ errors.username }}</p>
+        </div>
+
+        <div v-if="groupEnabled">
+          <label for="registration-group" class="input-label">{{ t('auth.registrationGroup') }}</label>
+          <Select
+            id="registration-group"
+            v-model="groupId"
+            :options="groups"
+            value-key="id"
+            label-key="name"
+            :aria-label="t('auth.registrationGroup')"
+            :empty-text="t('auth.noRegistrationGroup')"
+            :disabled="registrationActionDisabled"
+            :error="!!errors.group"
+            @change="errors.group = ''"
+          >
+            <template #selected="{ option }">
+              <span class="whitespace-normal [overflow-wrap:anywhere]">{{ option?.name ?? t('auth.chooseGroup') }}</span>
+            </template>
+            <template #option="{ option, selected }">
+              <span class="min-w-0 [overflow-wrap:anywhere]">{{ option.name }}</span>
+              <Icon v-if="selected" name="check" size="sm" class="shrink-0 text-primary-500" />
+            </template>
+          </Select>
+          <p v-if="errors.group" class="input-error-text">{{ errors.group }}</p>
         </div>
 
         <!-- Password Input -->
@@ -374,6 +443,7 @@ import OidcOAuthSection from '@/components/auth/OidcOAuthSection.vue'
 import WechatOAuthSection from '@/components/auth/WechatOAuthSection.vue'
 import EmailOAuthButtons from '@/components/auth/EmailOAuthButtons.vue'
 import LoginAgreementPrompt from '@/components/auth/LoginAgreementPrompt.vue'
+import Select from '@/components/common/Select.vue'
 import Icon from '@/components/icons/Icon.vue'
 import TurnstileWidget from '@/components/CaptchaChallenge.vue'
 import { useAuthStore, useAppStore } from '@/stores'
@@ -499,6 +569,7 @@ const invitationValidation = reactive({
 let invitationValidateTimeout: ReturnType<typeof setTimeout> | null = null
 
 const formData = reactive({
+  username: '',
   email: '',
   password: '',
   promo_code: '',
@@ -506,7 +577,19 @@ const formData = reactive({
   aff_code: ''
 })
 
+const groupEnabled = ref(false)
+const groups = ref<{ id: number; name: string }[]>([])
+const groupId = ref<number | null>(null)
+const usernameRequired = ref(false)
+const emailSuffix = ref('')
+const suffixOptions = ref<{ value: string; label: string }[]>([])
+// 输入完整地址时不拼接已选后缀，允许白名单通配域名和自动填充。
+const showSuffix = computed(() => suffixOptions.value.length > 0 && !formData.email.includes('@'))
+const registrationEmail = computed(() => formData.email.trim() + (showSuffix.value ? emailSuffix.value : ''))
+
 const errors = reactive({
+  username: '',
+  group: '',
   email: '',
   password: '',
   confirmPassword: '',
@@ -516,6 +599,8 @@ const errors = reactive({
 
 const validationToastMessage = computed(() =>
   errors.email ||
+  errors.username ||
+  errors.group ||
   errors.password ||
   errors.confirmPassword ||
   (invitationValidation.invalid ? invitationValidation.message : '') ||
@@ -587,6 +672,15 @@ onMounted(async () => {
     registrationEmailSuffixWhitelist.value = normalizeRegistrationEmailSuffixWhitelist(
       settings.registration_email_suffix_whitelist || []
     )
+    groupEnabled.value = settings.registration_group_enabled === true
+    groups.value = settings.registration_groups ?? []
+    usernameRequired.value = groupEnabled.value || settings.registration_username_required === true
+    if (settings.registration_email_dropdown) {
+      // 规范化后的精确域名以 @ 开头，通配符只参与校验。
+      suffixOptions.value = registrationEmailSuffixWhitelist.value
+        .filter(suffix => suffix.startsWith('@'))
+        .map(value => ({ value, label: value }))
+    }
     emailDomainQuotaEnabled.value = settings.registration_email_domain_quota_enabled === true
     applyLoginAgreementSettings(settings)
 
@@ -940,16 +1034,35 @@ function validateForm(): boolean {
     return false
   }
 
+  errors.username = ''
+  errors.group = ''
+  if (usernameRequired.value) {
+    const username = formData.username.trim()
+    if (!username) {
+      errors.username = t('auth.usernameRequired')
+    } else if (new TextEncoder().encode(username).length > 100 || username.includes('\0')) {
+      errors.username = t('auth.usernameInvalid')
+    }
+    if (errors.username) isValid = false
+  }
+  if (groupEnabled.value && !groups.value.some(group => group.id === groupId.value)) {
+    errors.group = t(groups.value.length ? 'auth.chooseGroup' : 'auth.noRegistrationGroup')
+    isValid = false
+  }
+
   // Email validation
   if (!formData.email.trim()) {
     errors.email = t('auth.emailRequired')
     isValid = false
-  } else if (!validateEmail(formData.email)) {
+  } else if (showSuffix.value && !emailSuffix.value) {
+    errors.email = t('auth.chooseEmailSuffix')
+    isValid = false
+  } else if (!validateEmail(registrationEmail.value)) {
     errors.email = t('auth.invalidEmail')
     isValid = false
   } else if (
     !emailDomainQuotaEnabled.value &&
-    !isRegistrationEmailSuffixAllowed(formData.email, registrationEmailSuffixWhitelist.value)
+    !isRegistrationEmailSuffixAllowed(registrationEmail.value, registrationEmailSuffixWhitelist.value)
   ) {
     // 域名限量注册关闭时保持严格白名单预检；开启时交给后端按域名额度判定
     errors.email = buildEmailSuffixNotAllowedMessage()
@@ -1052,32 +1165,11 @@ async function handleRegister(): Promise<void> {
       formData.aff_code = affCode
     }
 
-    // If email verification is enabled, redirect to verification page
-    if (emailVerifyEnabled.value) {
-      // Store registration data in sessionStorage
-      sessionStorage.setItem(
-        'register_data',
-        JSON.stringify({
-          email: formData.email,
-          password: formData.password,
-          turnstile_token:
-            turnstileEnabled.value || aliyunCaptchaEnabled.value ? turnstileToken.value : undefined,
-          tencent_captcha_ticket: tencentCaptchaEnabled.value ? turnstileToken.value : undefined,
-          tencent_captcha_randstr: tencentCaptchaEnabled.value ? tencentCaptchaRandstr.value : undefined,
-          promo_code: formData.promo_code || undefined,
-          invitation_code: formData.invitation_code || undefined,
-          ...(affCode ? { aff_code: affCode } : {})
-        })
-      )
-
-      // Navigate to email verification page
-      await router.push('/email-verify')
-      return
-    }
-
-    // Otherwise, directly register
-    await authStore.register({
-      email: formData.email,
+    // 直接注册与邮箱验证共用注册信息，确保验证和提交的是同一地址和分组。
+    const request = {
+      email: registrationEmail.value,
+      ...(usernameRequired.value ? { username: formData.username.trim() } : {}),
+      ...(groupEnabled.value && groupId.value !== null ? { group_ids: [groupId.value] } : {}),
       password: formData.password,
       turnstile_token:
         turnstileEnabled.value || aliyunCaptchaEnabled.value ? turnstileToken.value : undefined,
@@ -1086,8 +1178,20 @@ async function handleRegister(): Promise<void> {
       promo_code: formData.promo_code || undefined,
       invitation_code: formData.invitation_code || undefined,
       ...(affCode ? { aff_code: affCode } : {})
-    })
+    }
+    if (emailVerifyEnabled.value) {
+      sessionStorage.setItem('register_data', JSON.stringify(request))
+      await router.push('/email-verify')
+      return
+    }
+
+    const user = await authStore.register(request)
     clearAffiliateReferralCode()
+    if (user === null) {
+      appStore.showSuccess(t('auth.registrationPending'))
+      await router.push('/login')
+      return
+    }
 
     // Show success toast
     appStore.showSuccess(t('auth.accountCreatedSuccess', { siteName: siteName.value }))
@@ -1095,7 +1199,13 @@ async function handleRegister(): Promise<void> {
     // Redirect to dashboard
     await router.push('/dashboard')
   } catch (error: unknown) {
-    // Handle registration error
+    if (extractApiErrorCode(error) === 'REGISTRATION_GROUP_INVALID') {
+      // 提交期间分组可能已被停用，移除过期选项以免重试同一分组。
+      groups.value = groups.value.filter(group => group.id !== groupId.value)
+      groupId.value = null
+      errors.group = t('auth.registrationGroupInvalid')
+      return
+    }
     errorMessage.value = buildRegistrationErrorMessage(error, t('auth.registrationFailed'))
 
     // Also show error toast
