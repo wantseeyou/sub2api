@@ -1,4 +1,4 @@
-package handler
+package server_test
 
 import (
 	"context"
@@ -15,6 +15,7 @@ import (
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/enttest"
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/handler"
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
 	"github.com/Wei-Shaw/sub2api/internal/repository"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -42,12 +43,12 @@ func TestRegisterGroupReview(t *testing.T) {
 	svc.SetDefaultSubscriptionGroupReader(repository.NewGroupRepository(client, db))
 	users := repository.NewUserRepository(client, db)
 	auth := service.NewAuthService(client, users, nil, nil, cfg, svc, nil, nil, nil, nil, nil, nil, nil)
-	handler := &AuthHandler{authService: auth, settingSvc: svc, cfg: cfg}
+	authHandler := handler.NewAuthHandler(cfg, auth, nil, svc, nil, nil, nil, nil)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	body := fmt.Sprintf(`{"email":"review@example.com","password":"password","username":" 张三 ","group_ids":[%d]}`, group.ID)
 	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", strings.NewReader(body))
-	handler.Register(c)
+	authHandler.Register(c)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var response map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
